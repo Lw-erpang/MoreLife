@@ -1,0 +1,8 @@
+# 统一换行与二进制标记，避免 Windows 下拉下来把 gradlew 改成 CRLF
+*.apk binary
+*.png binary
+*.jpg binary
+*.jks binary
+*.keystore binary
+gradlew text eol=lf
+*.bat text eol=crlf

@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 深色主题：与 values/colors.xml 同名一一对应 -->
+<resources>
+    <color name="bg_app">#0A0C10</color>
+    <color name="bg_card">#141922</color>
+    <color name="bg_card_stroke">#1F2633</color>
+    <color name="bg_field">#0D121A</color>
+    <color name="bg_field_stroke">#232C3A</color>
+    <color name="bg_pill">#141A22</color>
+    <color name="divider">#161D28</color>
+
+    <color name="bg_preview">#05070A</color>
+    <color name="bg_preview_stroke">#1C2431</color>
+
+    <color name="text_primary">#E9EEF6</color>
+    <color name="text_secondary">#8A93A5</color>
+    <color name="text_muted">#5A6478</color>
+    <color name="text_value">#E6EAF2</color>
+    <color name="text_on_preview">#E9EEF6</color>
+
+    <color name="accent">#3DDC97</color>
+    <color name="accent_soft_bg">#152029</color>
+    <color name="accent_soft_stroke">#28503F</color>
+    <color name="on_accent">#06231A</color>
+
+    <color name="btn_ghost_bg">#161C26</color>
+    <color name="btn_ghost_stroke">#232C3A</color>
+    <color name="btn_ghost_text">#C8D0DE</color>
+    <color name="btn_secondary_bg">#1B2230</color>
+    <color name="btn_secondary_stroke">#2A3444</color>
+    <color name="btn_secondary_text">#C8D0DE</color>
+
+    <color name="dialog_bg">#12171F</color>
+    <color name="dialog_stroke">#212A38</color>
+
+    <color name="state_ok">#3DDC97</color>
+    <color name="state_wait">#FFB74D</color>
+    <color name="state_error">#FF6B6B</color>
+    <color name="state_off">#3A4354</color>
+    <color name="state_ok_pill">#303DDC97</color>
+    <color name="state_wait_pill">#2EFFB74D</color>
+    <color name="state_error_pill">#2EFF6B6B</color>
+    <color name="state_off_pill">#14FFFFFF</color>
+
+    <color name="overlay_bg">#05070A</color>
+    <color name="overlay_pill">#CC0E131A</color>
+    <color name="overlay_panel">#EE0E131A</color>
+    <color name="overlay_text">#E9EEF6</color>
+    <color name="overlay_text_dim">#8A93A5</color>
+    <color name="overlay_btn_bg">#E61C2432</color>
+    <color name="overlay_btn_stroke">#3A4759</color>
+</resources>

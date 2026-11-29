@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  浅色主题（默认）。所有界面颜色都从这里取，values-night 里给同一批名字换一套值，
+  代码与布局不用关心当前是明是暗。
+-->
+<resources>
+    <!-- 应用图标底色：明暗主题下都不变，跟图标本身一致 -->
+    <color name="icon_bg">#040404</color>
+
+    <!-- 底色与卡片 -->
+    <color name="bg_app">#F4F6FA</color>
+    <color name="bg_card">#FFFFFF</color>
+    <color name="bg_card_stroke">#E4EAF3</color>
+    <color name="bg_field">#FFFFFF</color>
+    <color name="bg_field_stroke">#D8E0EC</color>
+    <color name="bg_pill">#EAEFF7</color>
+    <color name="divider">#E9EEF6</color>
+
+    <!-- 预览区始终偏暗：视频画面在深色底上观感更准 -->
+    <color name="bg_preview">#0B0E13</color>
+    <color name="bg_preview_stroke">#DCE3EE</color>
+
+    <!-- 文字 -->
+    <color name="text_primary">#121722</color>
+    <color name="text_secondary">#59647A</color>
+    <color name="text_muted">#8B95A7</color>
+    <color name="text_value">#1B2130</color>
+    <color name="text_on_preview">#E9EEF6</color>
+
+    <!-- 主色 -->
+    <color name="accent">#0E9F6E</color>
+    <color name="accent_soft_bg">#E7F7F0</color>
+    <color name="accent_soft_stroke">#AEE4CE</color>
+    <color name="on_accent">#FFFFFF</color>
+
+    <!-- 按钮 -->
+    <color name="btn_ghost_bg">#FFFFFF</color>
+    <color name="btn_ghost_stroke">#D9E1EC</color>
+    <color name="btn_ghost_text">#3B4658</color>
+    <color name="btn_secondary_bg">#EDF1F8</color>
+    <color name="btn_secondary_stroke">#D6DEEA</color>
+    <color name="btn_secondary_text">#39455A</color>
+
+    <!-- 弹窗 -->
+    <color name="dialog_bg">#FFFFFF</color>
+    <color name="dialog_stroke">#E2E8F1</color>
+
+    <!-- 状态 -->
+    <color name="state_ok">#0E9F6E</color>
+    <color name="state_wait">#C0741A</color>
+    <color name="state_error">#D93A32</color>
+    <color name="state_off">#B9C3D2</color>
+    <color name="state_ok_pill">#1A0E9F6E</color>
+    <color name="state_wait_pill">#1AC0741A</color>
+    <color name="state_error_pill">#1AD93A32</color>
+    <color name="state_off_pill">#12000000</color>
+
+    <!-- 扫码页/全屏页是相机与视频浮层，固定深色，不进主题 -->
+    <color name="overlay_bg">#05070A</color>
+    <color name="overlay_pill">#CC0E131A</color>
+    <color name="overlay_panel">#EE0E131A</color>
+    <color name="overlay_text">#E9EEF6</color>
+    <color name="overlay_text_dim">#8A93A5</color>
+    <color name="overlay_btn_bg">#E61C2432</color>
+    <color name="overlay_btn_stroke">#3A4759</color>
+</resources>

@@ -1,0 +1,18 @@
+.gradle/
+.kotlin/
+build/
+app/build/
+local.properties
+keystore.properties
+*.apk
+*.aab
+*.jks
+*.keystore
+*.iml
+# 交付包：debug 包留在仓库里方便侧载；release 包只挂 Releases，不进 git（17MB，clone 太重）
+!/*-v*-debug.apk
+.idea/
+.DS_Store
+Thumbs.db
+.workbuddy/
+captures/

@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      自定义背景的按钮：Material 默认给 Button 挂了 stateListAnimator（按下抬升 6dp），
+      背景换成圆角 shape 后阴影会沿着圆角画出来，浅色模式看上去就是按钮四角一圈灰边。
+      统一关掉抬升与海拔，全 App 的按钮都不再有这种假阴影。
+    -->
+    <style name="Widget.MoreLife.Button" parent="android:Widget.Material.Button">
+        <item name="android:stateListAnimator">@null</item>
+        <item name="android:elevation">0dp</item>
+        <item name="android:textAllCaps">false</item>
+    </style>
+
+    <!-- 设置页「外观」的三段式选项 -->
+    <style name="ThemeOption">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">40dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:gravity">center</item>
+        <item name="android:paddingHorizontal">4dp</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+    </style>
+
+    <!-- 设置页的小节标题 -->
+    <style name="SettingsSection">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:paddingTop">16dp</item>
+        <item name="android:paddingBottom">7dp</item>
+        <item name="android:letterSpacing">0.06</item>
+        <item name="android:textColor">@color/text_muted</item>
+        <item name="android:textSize">11sp</item>
+    </style>
+
+    <!-- 设置页的说明文字 -->
+    <style name="SettingsHint">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:paddingTop">5dp</item>
+        <item name="android:lineSpacingExtra">2dp</item>
+        <item name="android:textColor">@color/text_muted</item>
+        <item name="android:textSize">10sp</item>
+    </style>
+
+    <!--
+      设置页车辆切换药丸的文字样式。宽高与间距在代码里给（chipParams）：
+      代码 new 出来的控件读不到样式里的 layout_*，写在这儿不生效。
+    -->
+    <style name="VehicleChip">
+        <item name="android:gravity">center</item>
+        <item name="android:paddingHorizontal">16dp</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:maxWidth">200dp</item>
+    </style>
+</resources>

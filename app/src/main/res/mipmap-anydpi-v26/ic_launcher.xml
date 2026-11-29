@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  图标图形来自 more life logo.png（位图，不再内嵌任何字体轮廓）。
+  前景按 72dp 圆形遮罩的安全区放置：墨迹最大半径 35dp，圆角/圆形遮罩都不会切到笔画。
+-->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/icon_bg" />
+    <foreground android:drawable="@mipmap/ic_launcher_fg" />
+    <monochrome android:drawable="@mipmap/ic_launcher_mono" />
+</adaptive-icon>
