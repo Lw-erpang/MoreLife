@@ -44,7 +44,7 @@
                     android:background="@drawable/bg_pill"
                     android:paddingHorizontal="7dp"
                     android:paddingVertical="1dp"
-                    android:text="v1.1.3"
+                    android:text="v1.1.4"
                     android:textColor="@color/text_muted"
                     android:textSize="10sp" />
             </LinearLayout>

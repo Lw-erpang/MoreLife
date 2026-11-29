@@ -23,8 +23,8 @@ android {
         applicationId = "app.morelife"
         minSdk = 30
         targetSdk = 37
-        versionCode = 17
-        versionName = "1.1.3"
+        versionCode = 18
+        versionName = "1.1.4"
         // ML Kit 自带模型会把每个 ABI 都打进去；侧载只给手机用，arm64 一份就够
         ndk {
             abiFilters += listOf("arm64-v8a")
