@@ -4,15 +4,8 @@
 
 解决春风自带投屏只内置高德导航问题，使用小米CarWith投屏到春风车机仪表，实现更多功能。MoreLife 补上中间这一段：接住 CarWith 的码流，按仪表的画布重新合成，再推给仪表——同时留一份在自己屏幕上，方便在手机上操作。
 
-![Android 11+](https://img.shields.io/badge/Android-11%2B-3DDC84?logo=android\&logoColor=white)
+![Android 11+](https://img.shields.io/badge/Android-11%2B-3DDC84?logo=android\&logoColor=white) ![Kotlin](https://img.shields.io/badge/Kotlin-2.x-7F52FF?logo=kotlin\&logoColor=white) ![无需 root](https://img.shields.io/badge/root-不需要-3acd80) ![arm64-v8a](https://img.shields.io/badge/ABI-arm64--v8a-555) ![MIT](https://img.shields.io/badge/license-MIT-2ea44f) [![Release](https://img.shields.io/badge/release-v1.1.3-2ea44f)](../../releases)
 
-![Kotlin](https://img.shields.io/badge/Kotlin-2.x-7F52FF?logo=kotlin\&logoColor=white)
-
-![无需 root](https://img.shields.io/badge/root-不需要-3acd80)
-
-![arm64-v8a](https://img.shields.io/badge/ABI-arm64--v8a-555)
-
-![MIT](https://img.shields.io/badge/license-MIT-2ea44f)
 
 |                        主界面                        |                           设置                          |                         关于                         |
 | :-----------------------------------------------: | :---------------------------------------------------: | :------------------------------------------------: |
@@ -54,7 +47,7 @@ MoreLife 做的事很简单：**让手机同时扮演两个角色**。
 
 ## 安装与使用
 
-**1. 装包**　到 [Releases](../../releases) 页下载最新的 `MoreLife-vX.Y.Z-release.apk`（当前 v1.1.3）。release 签名固定，后续版本可直接覆盖安装。
+**1. 装包**　下载 [`MoreLife-v1.1.3-release.apk`](../../releases/download/v1.1.3/MoreLife-v1.1.3-release.apk)（16.5 MB），或到 [Releases](../../releases) 页看历史版本。release 签名固定，后续版本可直接覆盖安装。
 
 **2. 授权**　首次打开会申请相机（扫二维码）、附近设备 / 位置（读当前 Wi-Fi 名、连指定热点）、通知（前台服务状态）。
 
