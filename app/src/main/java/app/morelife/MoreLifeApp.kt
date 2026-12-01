@@ -23,6 +23,15 @@ class MoreLifeApp : Application() {
         Config.init(this)
         DashIdentity.init(this)
 
+        // 我们放出来的声音不能再被别的东西抓走：发送端（CarWith/CarLife）正在用
+        // REMOTE_SUBMIX 抓本机媒体音频，一旦把我们的输出也卷进那条旁路，
+        // 手机喇叭和蓝牙都听不见（日志里却只有“已送出 xxKB”）。全进程声明不可采集，
+        // AudioOut 里还按单个 AudioTrack 又声明了一次，双保险。
+        runCatching {
+            getSystemService(android.media.AudioManager::class.java)
+                ?.setAllowedCapturePolicy(android.media.AudioAttributes.ALLOW_CAPTURE_BY_NONE)
+        }
+
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             val onMain = thread === Looper.getMainLooper().thread

@@ -3,12 +3,15 @@ package app.morelife.core
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioManager
+import android.media.AudioDeviceInfo
 import android.net.ConnectivityManager
 import android.net.LinkAddress
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.SystemClock
+import app.morelife.audio.AudioOut
 import app.morelife.carlife.CarLifeWire
 import app.morelife.carlife.SenderDetector
 import app.morelife.dash.IpBook
@@ -72,6 +75,9 @@ object Diag {
         builder.append("音频：").append(audioLine).append('\n')
         builder.append("绑定热点网络：").append(if (Config.bindProcessToBike) "是" else "否").append('\n')
 
+        builder.append("\n—— 音频 ——\n")
+        builder.append(audioBlock(context))
+
         builder.append("\n—— 权限 ——\n")
         requiredPermissionRows(context).forEach { (name, granted) ->
             builder.append(if (granted) "[OK] " else "[!!] ").append(shortName(name)).append('\n')
@@ -95,6 +101,61 @@ object Diag {
         builder.append("\n—— 日志 ——\n")
         builder.append(MLog.dump()).append('\n')
         return builder.toString()
+    }
+
+    // ---------------- 音频 ----------------
+
+    /**
+     * 音频段解决的问题：日志显示“已送出 xxKB”但一点声都没有时，
+     * 到底是没写进去、音量是 0、还是出口被旁路到了虚拟声卡。
+     */
+    private fun audioBlock(context: Context): String {
+        val builder = StringBuilder()
+        val manager = context.getSystemService(AudioManager::class.java)
+        if (manager == null) {
+            builder.append("音频服务不可用\n")
+            return builder.toString()
+        }
+        val volume = manager.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val max = manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        val muted = manager.isStreamMute(AudioManager.STREAM_MUSIC)
+        builder.append("媒体音量：").append(volume).append('/').append(max)
+            .append(if (muted) "（静音）" else "").append('\n')
+        builder.append("模式：").append(
+            when (manager.mode) {
+                AudioManager.MODE_NORMAL -> "NORMAL"
+                AudioManager.MODE_RINGTONE -> "RINGTONE"
+                AudioManager.MODE_IN_CALL -> "IN_CALL"
+                AudioManager.MODE_IN_COMMUNICATION -> "IN_COMMUNICATION"
+                else -> "MODE_${manager.mode}"
+            },
+        ).append('\n')
+        val devices = runCatching {
+            manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                .joinToString(", ") { "${deviceName(it.type)}·${it.productName}" }
+        }.getOrDefault("读取失败")
+        builder.append("输出设备：").append(devices).append('\n')
+        builder.append("运行时：").append(AudioOut.Stats.format)
+            .append(" · 出口 ").append(AudioOut.Stats.route)
+            .append(" · 已播放 ").append(AudioOut.Stats.writtenKb).append("KB")
+            .append(if (AudioOut.Stats.note.isBlank()) "" else " · ${AudioOut.Stats.note}")
+            .append('\n')
+        return builder.toString()
+    }
+
+    private fun deviceName(type: Int): String = when (type) {
+        AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "听筒"
+        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "扬声器"
+        AudioDeviceInfo.TYPE_WIRED_HEADSET -> "有线耳麦"
+        AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "有线耳机"
+        AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "蓝牙通话"
+        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "蓝牙媒体"
+        AudioDeviceInfo.TYPE_USB_HEADSET -> "USB 耳机"
+        AudioDeviceInfo.TYPE_HEARING_AID -> "助听器"
+        AudioDeviceInfo.TYPE_REMOTE_SUBMIX -> "虚拟声卡(被采集)"
+        AudioDeviceInfo.TYPE_BLE_HEADSET -> "蓝牙 LE 耳机"
+        AudioDeviceInfo.TYPE_BLE_SPEAKER -> "蓝牙 LE 音箱"
+        else -> "type=$type"
     }
 
     // ---------------- 网络 ----------------

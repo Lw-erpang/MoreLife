@@ -25,6 +25,7 @@ import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
+import app.morelife.audio.AudioOut
 import app.morelife.core.Config
 import app.morelife.core.Diag
 import app.morelife.core.Garage
@@ -32,6 +33,7 @@ import app.morelife.core.MLog
 import app.morelife.core.ThemeFx
 import app.morelife.core.Vehicle
 import app.morelife.core.themeModeLabel
+import app.morelife.core.worker
 import app.morelife.databinding.ActivitySettingsBinding
 
 /**
@@ -98,6 +100,7 @@ class SettingsActivity : ComponentActivity() {
         }
         binding.saveButton.setOnClickListener { save(quiet = false) }
         binding.diagButton.setOnClickListener { showDiag() }
+        binding.audioTestButton.setOnClickListener { playAudioTest() }
 
         rebuildChips()
         bindFields(Garage.active())
@@ -163,8 +166,28 @@ class SettingsActivity : ComponentActivity() {
         }
     }
 
-    /** 外观是三选一，直接摆三个按钮，比下拉少一次点击。 */
-    private fun setupThemeOptions() {
+    /**
+     * 试听：不连车机也能验证本机音频输出。
+     *
+     * 走的是投屏时同一套 AudioTrack 参数（同 AudioAttributes、同采集豁免），
+     * 所以听得到就说明输出没问题；听不到就是被系统/发送端拦了，日志里有明细。
+     */
+    private fun playAudioTest() {
+        val speakerOnly = binding.audioRouteSpinner.selectedItemPosition == 1
+        MLog.i("[APP] 试听 · ${if (speakerOnly) "强制扬声器" else "跟随系统"} · 接管音频=${if (binding.audioCheck.isChecked) "开" else "关"}")
+        binding.audioTestHint.text = "正在播放…（按当前音频设置走 ${if (speakerOnly) "扬声器" else "系统路由"}）"
+        worker("audio-test") {
+            AudioOut.playTone(this, speakerOnly, 2.0)
+            val route = AudioOut.Stats.route
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                binding.audioTestHint.text = "已播放完 · 出口 $route ｜ 没声音就点“生成并查看”把报告发我"
+                Toast.makeText(this, "试听结束：听到“嘟”说明本机输出正常", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    /** 外观是三选一，直接摆三个按钮，比下拉少一次点击。 */    private fun setupThemeOptions() {
         binding.themeAuto.setOnClickListener { chooseTheme(ThemeFx.AUTO) }
         binding.themeLight.setOnClickListener { chooseTheme(ThemeFx.LIGHT) }
         binding.themeDark.setOnClickListener { chooseTheme(ThemeFx.DARK) }

@@ -319,18 +319,21 @@ class MirrorService : Service() {
 
     private fun startForegroundSafely() {
         val notification = buildNotification("正在启动投屏")
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(
-                    NOTIFICATION_ID,
-                    notification,
-                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
-                )
-            } else {
-                startForeground(NOTIFICATION_ID, notification)
+        // connectedDevice 保链路，mediaPlayback 保声音：Android 14+ 没有后者，
+        // 后台播媒体会被系统静音（日志里只会看到“已送出 xxKB”但一点声都没有）。
+        val candidates = intArrayOf(
+            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
+        )
+        for (type in candidates) {
+            try {
+                startForeground(NOTIFICATION_ID, notification, type)
+                MLog.i("[SVC] 前台服务类型 $type")
+                return
+            } catch (error: Exception) {
+                MLog.e("[SVC] startForeground 失败（type=$type）", error)
             }
-        } catch (error: Exception) {
-            MLog.e("[SVC] startForeground 失败", error)
         }
     }
 

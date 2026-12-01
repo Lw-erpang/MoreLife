@@ -51,7 +51,7 @@ class CarLifeClient(
     private val touchQueue = ArrayDeque<TouchEvent>()
 
     /** 车机没有喇叭：媒体音频解码后在手机上出（外放或已连的蓝牙）。 */
-    private val audio = AudioOut()
+    private val audio = AudioOut(context)
 
     @Volatile
     private var cmdOut: OutputStream? = null

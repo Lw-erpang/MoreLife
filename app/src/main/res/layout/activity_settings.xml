@@ -269,6 +269,25 @@
                 style="@style/SettingsHint"
                 android:text="声音走 CarLife 音频通道时由本机播放；连着蓝牙就自动走蓝牙，也可以强制用扬声器。" />
 
+            <Button
+                android:id="@+id/audioTestButton"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_btn_ghost"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingHorizontal="16dp"
+                android:text="试听 2 秒"
+                android:textAllCaps="false"
+                android:textColor="@color/accent"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/audioTestHint"
+                style="@style/SettingsHint"
+                android:text="不用连车机也能验证：点一下应该听到 440Hz 的“嘟”。听不到说明本机输出被拦了，日志里会写明音量、出口设备和被采集旁路。" />
+
             <TextView
                 style="@style/SettingsSection"
                 android:text="网络" />

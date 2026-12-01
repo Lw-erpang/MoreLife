@@ -4,7 +4,7 @@
 
 解决春风自带投屏只内置高德导航问题，使用小米CarWith投屏到春风车机仪表，实现更多功能。MoreLife 补上中间这一段：接住 CarWith 的码流，按仪表的画布重新合成，再推给仪表——同时留一份在自己屏幕上，方便在手机上操作。
 
-![Android 11+](https://img.shields.io/badge/Android-11%2B-3DDC84?logo=android\&logoColor=white) ![Kotlin](https://img.shields.io/badge/Kotlin-2.x-7F52FF?logo=kotlin\&logoColor=white) ![无需 root](https://img.shields.io/badge/root-不需要-3acd80) ![arm64-v8a](https://img.shields.io/badge/ABI-arm64--v8a-555) ![MIT](https://img.shields.io/badge/license-MIT-2ea44f) [![Release](https://img.shields.io/badge/release-v1.1.4-2ea44f)](../../releases)
+![Android 11+](https://img.shields.io/badge/Android-11%2B-3DDC84?logo=android\&logoColor=white) ![Kotlin](https://img.shields.io/badge/Kotlin-2.x-7F52FF?logo=kotlin\&logoColor=white) ![无需 root](https://img.shields.io/badge/root-不需要-3acd80) ![arm64-v8a](https://img.shields.io/badge/ABI-arm64--v8a-555) ![MIT](https://img.shields.io/badge/license-MIT-2ea44f) [![Release](https://img.shields.io/badge/release-v1.1.5-2ea44f)](../../releases)
 
 
 |                        主界面                        |                           设置                          |                         关于                         |
@@ -29,7 +29,7 @@ MoreLife 做的事很简单：**让手机同时扮演两个角色**。
 - **扫码配对** — 读仪表上的配对二维码，自动填热点、密码与仪表 IP；认不出的码就不猜，免得连错热点更难查
 - **多车管理** — 每辆车一套画面 / 音频 / 网络参数，点一下切换
 - **画面回流** — 投屏同时在手机上看，可截图、可全屏，全屏时直接在预览区触控手机
-- **声音回手机** — 仪表没有喇叭，CarLife 的音频通道由本机播放，连着蓝牙就自动走蓝牙
+- **声音回手机** — 仪表没有喇叭，CarLife 的音频通道由本机播放，连着蓝牙就自动走蓝牙；设置页有「试听 2 秒」，不连车机也能单独验证本机输出
 - **诊断报告** — 权限、Wi-Fi、端口、链路状态一次打包，按车辆分别保存
 - **应用内更新** — 关于页直接查 GitHub Release，有新版本就在应用内下载并唤起系统安装器，不用去浏览器
 
@@ -48,7 +48,7 @@ MoreLife 做的事很简单：**让手机同时扮演两个角色**。
 
 ## 安装与使用
 
-**1. 装包**　下载 [`MoreLife-v1.1.4-release.apk`](../../releases/download/v1.1.4/MoreLife-v1.1.4-release.apk)（16.5 MB），或到 [Releases](../../releases) 页看历史版本。release 签名固定，后续版本可直接覆盖安装。
+**1. 装包**　下载 [`MoreLife-v1.1.5-release.apk`](../../releases/download/v1.1.5/MoreLife-v1.1.5-release.apk)（16.5 MB），或到 [Releases](../../releases) 页看历史版本。release 签名固定，后续版本可直接覆盖安装。
 
 **2. 授权**　首次打开会申请相机（扫二维码）、附近设备 / 位置（读当前 Wi-Fi 名、连指定热点）、通知（前台服务状态）。
 
@@ -79,7 +79,9 @@ MoreLife 做的事很简单：**让手机同时扮演两个角色**。
 - **预览是"旁路"**：解码后同时输出到编码器和手机预览 Surface。销毁、重建预览**不影响**投送——上一代实现"仪表正常、手机黑屏"的根因就在这儿。
 - **直通模式下没人看就不解码**：锁屏投屏时这是实打实的省电，而且不影响投送。
 - **尺寸只在"仪表要什么"和"码流是什么"之间协商**，不预设任何车型常量。
-- **声音必须读走**：CarLife 的 media 通道不读会反压整条链路。读到之后按首包特征判断是 ADTS-AAC 还是 16bit PCM，交给 `AudioTrack`（USAGE_MEDIA），路由跟随系统当前输出。
+- **声音必须读走**：CarLife 的 media 通道不读会反压整条链路。通道开头是一条 8 字节 protobuf 格式声明（`08 c4 d8 02 10 02 18 10` → 44100Hz / 2ch / 16bit），先认它再按它开 `AudioTrack`——写死 48k 会让 44.1k 的流变调；声明包本身不送播放，剩下的包才当裸 PCM 写进去。
+- **别被自己人抓走**：发送端用 `REMOTE_SUBMIX` 抓本机媒体音频，我们的输出一旦被卷进同一条旁路，手机喇叭和蓝牙会同时静音（日志里却只有“已送出 xxKB”）。所以进程级和单个 `AudioTrack` 都声明 `ALLOW_CAPTURE_BY_NONE`，运行时核对真实出口，发现落到虚拟声卡就改走物理设备。
+- **前台服务带 mediaPlayback 类型 + 申请音频焦点**：Android 14+ 少这两样，后台播媒体会被系统静音；失焦只压低音量不 `pause()`（一暂停 `write()` 就阻塞，整条链路跟着反压）。
 
 端口一览：
 
@@ -140,6 +142,8 @@ keyPassword=******
 
 **手机连不上仪表热点**　仪表热点不带外网，系统可能把它判成"无法上网"并自动切回移动数据。MoreLife 会用 `WifiNetworkSpecifier` 主动绑定，并在诊断里单列「Wi-Fi 地址 · 网关」，不受默认网络影响。
 
+**有画面没声音**　先在「设置 → 音频」点「试听 2 秒」：听得到说明本机输出正常，问题在发送端那条音频通道；听不到就去看诊断报告新增的「音频」段——媒体音量是不是 0、出口是不是「虚拟声卡(被采集)」。Android 14+ 上后台播媒体还需要前台服务带 `mediaPlayback` 类型（v1.1.5 起已加）。
+
 **投屏一段时间后断**　九成是省电策略没设成「无限制」。
 
 **通知栏图标是个白方块 / 桌面还是旧图标**　前者是 v1.1.2 之前的老问题（小图标只取 alpha，必须用白色剪影）；后者是 MIUI 的图标缓存，清一下桌面数据或重启。
@@ -153,7 +157,7 @@ keyPassword=******
 ## 已知限制
 
 - **只适配春风 MotoPlay / PXC**：端口按 `10920/10921/10922` 走，极核等车型若有 `10710/10711` 变体需要再适配
-- **音频格式是推断的**：CarLife 3.0 没协商音频编码，按首包特征判断 ADTS / PCM，遇到噪音或无声需要看日志调规则
+- **音频格式靠首包判定**：CarLife 3.0 没协商音频编码，先看开头那条 protobuf 声明，认不出再按 ADTS / 16bit PCM 猜；位深不是 16 时统一按 16bit 输出
 - **触控按源尺寸等比映射**，车机侧若做了二次缩放会偏几像素
 - **多车不隔离热点**：车辆只是配置集合，Wi-Fi 仍是系统级，切车后要几秒重新连上
 - **仅 arm64-v8a**，且只支持无线（CarWith 的无线连接页）
