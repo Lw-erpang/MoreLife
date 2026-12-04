@@ -9,8 +9,8 @@ keystore.properties
 *.jks
 *.keystore
 *.iml
-# 交付包：debug 包留在仓库里方便侧载；release 包只挂 Releases，不进 git（17MB，clone 太重）
-!/*-v*-debug.apk
+# 交付包：自 v1.1.19 起只出 release 包（与线上同签名，可覆盖升级）。
+# 产物 MoreLife-v*-release.apk 只留在工程根目录供侧载与挂 Releases，不进 git（17MB，clone 太重）
 .idea/
 .DS_Store
 Thumbs.db

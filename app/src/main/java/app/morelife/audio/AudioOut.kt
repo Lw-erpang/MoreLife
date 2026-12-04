@@ -11,6 +11,8 @@ import android.media.MediaCodec
 import android.media.MediaFormat
 import app.morelife.core.Config
 import app.morelife.core.MLog
+import app.morelife.keys.BikeBluetooth
+import app.morelife.keys.HandlebarKeys
 import java.nio.ByteBuffer
 import kotlin.math.PI
 import kotlin.math.sin
@@ -31,7 +33,22 @@ import kotlin.math.sin
  *  3. 后台播媒体必须申请音频焦点、前台服务得带 mediaPlayback 类型，
  *     Android 14+ 不认“默默播”，会被静音掉。
  */
-class AudioOut(private val context: Context?) {
+class AudioOut(
+    private val context: Context?,
+    /**
+     * 导航音轨模式。
+     *
+     * true 时用 AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK 申请焦点：系统会把正在放的音乐
+     * 自动 duck 下来，我们自己不用去改 media 那条音轨的音量；每收到一包就续期，
+     * 静默 2.5 秒后归还，音乐自动恢复。
+     *
+     * 顺带解决了一个坑：不申请焦点的话，第二条音轨在 Android 14 上会被当“后台
+     * 无焦点音频”静音——这也是导航接过来了却一点声都没有的原因之一。
+     */
+    private val transientDuck: Boolean = false,
+    /** 日志前缀，用来区分两条音轨（media / tts）。 */
+    private val name: String = "media",
+) {
 
     companion object {
         private const val TAG = "[AUD]"
@@ -111,6 +128,9 @@ class AudioOut(private val context: Context?) {
 
     private var focusRequest: AudioFocusRequest? = null
 
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val dropFocusTask = Runnable { dropFocus() }
+
     private var playedBytes = 0L
     private var logStep = 0L
     private var writeFailures = 0
@@ -136,7 +156,7 @@ class AudioOut(private val context: Context?) {
 
         if (!firstPacketLogged) {
             firstPacketLogged = true
-            MLog.i("$TAG 首包 ${payload.size}B · 头 ${hex(payload, 16)}")
+            MLog.i("$TAG[$name] 首包 ${payload.size}B · 头 ${hex(payload, 16)}")
         }
         try {
             if (mode == Mode.UNKNOWN) mode = detect(payload)
@@ -145,6 +165,7 @@ class AudioOut(private val context: Context?) {
                 Mode.PCM -> writePcm(payload)
                 Mode.UNKNOWN -> Unit
             }
+            if (transientDuck) keepFocus()
             val step = playedBytes / (512 * 1024)
             if (step > logStep) {
                 logStep = step
@@ -160,6 +181,7 @@ class AudioOut(private val context: Context?) {
     }
 
     fun release() {
+        handler.removeCallbacks(dropFocusTask)
         runCatching { codec?.stop() }
         runCatching { codec?.release() }
         codec = null
@@ -194,11 +216,11 @@ class AudioOut(private val context: Context?) {
             (payload[1].toInt() and 0x06) != 0
         if (adts) {
             val rate = adtsSampleRate(payload)
-            MLog.i("$TAG 判定为 AAC/ADTS（${rate}Hz）")
+            MLog.i("$TAG[$name] 判定为 AAC/ADTS（${rate}Hz）")
             Stats.format = "AAC ${rate}Hz"
             return Mode.AAC
         }
-        MLog.i("$TAG 判定为裸 PCM ${pcmRate}Hz/${pcmChannels}ch（无 ADTS 头）")
+        MLog.i("$TAG[$name] 判定为裸 PCM ${pcmRate}Hz/${pcmChannels}ch（无 ADTS 头）")
         Stats.format = "${pcmRate}Hz/${pcmChannels}ch/${pcmBits}bit"
         return Mode.PCM
     }
@@ -241,9 +263,16 @@ class AudioOut(private val context: Context?) {
         playedBytes += written
         if (!firstWriteLogged) {
             firstWriteLogged = true
-            MLog.i("$TAG 首次写入 ${written}/${data.size}B · 输出 ${trackRate}Hz/${trackChannels}ch")
+            MLog.i("$TAG[$name] 首次写入 ${written}/${data.size}B · 输出 ${trackRate}Hz/${trackChannels}ch")
         }
     }
+
+    /** 输出属性：媒体用途 + 不被旁路采集。焦点请求与 AudioTrack 用同一份，避免两处不一致。 */
+    private fun attributes(): AudioAttributes = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_MEDIA)
+        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+        .setAllowedCapturePolicy(AudioAttributes.ALLOW_CAPTURE_BY_NONE)
+        .build()
 
     private fun ensureTrack(sampleRate: Int, channels: Int, forceSpeaker: Boolean): AudioTrack? {
         val current = track
@@ -254,8 +283,10 @@ class AudioOut(private val context: Context?) {
         ) {
             if (current.playState != AudioTrack.PLAYSTATE_PLAYING) {
                 runCatching { current.play() }
-                MLog.i("$TAG 输出被暂停，重新 play()")
+                MLog.i("$TAG[$name] 输出被暂停，重新 play()")
             }
+            // 导航音轨播完一句就把焦点还回去了，下一句要重新要回来，否则会被静音
+            if (transientDuck && focusRequest == null) requestFocus(attributes())
             return current
         }
         dropTrack()
@@ -268,7 +299,7 @@ class AudioOut(private val context: Context?) {
         if (!playing) {
             playing = true
             MLog.i(
-                "$TAG 开始播放 ${sampleRate}Hz/${channels}ch" +
+                "$TAG[$name] 开始播放 ${sampleRate}Hz/${channels}ch" +
                     if (forceSpeaker) "（强制扬声器）" else "（跟随系统路由）",
             )
         }
@@ -284,16 +315,12 @@ class AudioOut(private val context: Context?) {
             AudioFormat.ENCODING_PCM_16BIT,
         )
         if (minBytes <= 0) {
-            MLog.e("$TAG AudioTrack 不支持 ${sampleRate}Hz/${channels}ch")
+            MLog.e("$TAG[$name] AudioTrack 不支持 ${sampleRate}Hz/${channels}ch")
             return null
         }
 
         // 关键：把自己从“可被采集”里摘出去，否则会被发送端的 REMOTE_SUBMIX 旁路吸走
-        val attributes = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_MEDIA)
-            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-            .setAllowedCapturePolicy(AudioAttributes.ALLOW_CAPTURE_BY_NONE)
-            .build()
+        val attributes = attributes()
         val format = AudioFormat.Builder()
             .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
             .setSampleRate(sampleRate)
@@ -308,12 +335,12 @@ class AudioOut(private val context: Context?) {
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
         }.getOrElse { error ->
-            MLog.e("$TAG 创建 AudioTrack 失败", error)
+            MLog.e("$TAG[$name] 创建 AudioTrack 失败", error)
             return null
         }
 
         if (created.state != AudioTrack.STATE_INITIALIZED) {
-            MLog.e("$TAG AudioTrack 初始化失败 state=${created.state}")
+            MLog.e("$TAG[$name] AudioTrack 初始化失败 state=${created.state}")
             runCatching { created.release() }
             return null
         }
@@ -373,6 +400,12 @@ class AudioOut(private val context: Context?) {
         if (device == null || device.type == AudioDeviceInfo.TYPE_REMOTE_SUBMIX) {
             MLog.e("$TAG 输出落到${if (device == null) "未知设备" else "虚拟声卡"}（大概率被采集旁路），改走物理输出")
             pinPhysical(out, speakerOnly = trackSpeakerOnly)
+        } else if (HandlebarKeys.capturing && BikeBluetooth.isBikeOutput(device)) {
+            // 车把按键接管时手机必然连着仪表的蓝牙（AVRCP 通道），但仪表没有喇叭。
+            // 声音进那一路就是纯黑洞，必须改走手机扬声器；静音轨仍然留在车机那一路，
+            // 两者是各自独立的 AudioTrack，互不影响。
+            MLog.i("$TAG 输出落在车机蓝牙（无喇叭），改走手机扬声器")
+            pinPhysical(out, speakerOnly = true)
         } else {
             MLog.i("$TAG 实际输出 $text")
         }
@@ -409,7 +442,12 @@ class AudioOut(private val context: Context?) {
     private fun requestFocus(attributes: AudioAttributes) {
         val audio = manager ?: return
         if (focusRequest != null) return
-        val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+        val gain = if (transientDuck) {
+            AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+        } else {
+            AudioManager.AUDIOFOCUS_GAIN
+        }
+        val request = AudioFocusRequest.Builder(gain)
             .setAudioAttributes(attributes)
             .setWillPauseWhenDucked(false)
             .setOnAudioFocusChangeListener { change ->
@@ -430,8 +468,22 @@ class AudioOut(private val context: Context?) {
         val result = runCatching { audio.requestAudioFocus(request) }.getOrElse { -1 }
         focusRequest = request
         MLog.i(
-            "$TAG 音频焦点" + if (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) "已获取" else "被拒绝($result)",
+            "$TAG[$name] 音频焦点" +
+                if (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) "已获取" else "被拒绝($result)",
         )
+    }
+
+    /** 导航音轨：每收到一包就续期，安静 2.5 秒后把焦点还回去，让音乐自己恢复。 */
+    private fun keepFocus() {
+        if (!transientDuck) return
+        handler.removeCallbacks(dropFocusTask)
+        handler.postDelayed(dropFocusTask, 2_500L)
+    }
+
+    private fun dropFocus() {
+        if (focusRequest == null) return
+        MLog.i("$TAG[$name] 播报结束，归还音频焦点")
+        abandonFocus()
     }
 
     private fun abandonFocus() {

@@ -1,5 +1,7 @@
 package app.morelife
 
+import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.Bundle
 import android.os.Handler
@@ -29,7 +31,6 @@ import kotlin.math.abs
 class FullscreenActivity : ComponentActivity() {
 
     private companion object {
-        const val BAR_AUTO_HIDE_MS = 3_500L
     }
 
     private lateinit var binding: ActivityFullscreenBinding
@@ -41,8 +42,13 @@ class FullscreenActivity : ComponentActivity() {
     /** 垫在 TextureView 上面的“上一帧”，只在新页面还没出画时挡一挡黑屏。 */
     private var lastSnapshot: Bitmap? = null
     private var covered = true
-    private var downX = 0f
-    private var downY = 0f
+    /** 浮钮拖动状态：起点用 raw 坐标，避免父布局偏移影响换算。 */
+    private var dragFromRawX = 0f
+    private var dragFromRawY = 0f
+    private var dragFromX = 0f
+    private var dragFromY = 0f
+    private var dragging = false
+    private val dragSlop: Float by lazy { 8 * resources.displayMetrics.density }
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -51,8 +57,6 @@ class FullscreenActivity : ComponentActivity() {
         }
     }
 
-    private val hideBar = Runnable { binding.fullscreenBar.visibility = View.GONE }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -60,11 +64,10 @@ class FullscreenActivity : ComponentActivity() {
         setContentView(binding.root)
         enterImmersive()
 
-        binding.fullscreenBack.setOnClickListener { finish() }
-        binding.fullscreenCapture.setOnClickListener { capture() }
+        bindFloating(binding.overlayBack) { finish() }
+        bindFloating(binding.overlayCapture) { capture() }
+        bindFloating(binding.overlayVoice) { voice() }
         binding.fullscreenTexture.setOnTouchListener { _, event -> onTouch(event) }
-        binding.fullscreenRoot.setOnClickListener { toggleBar() }
-        binding.fullscreenBar.setOnClickListener { toggleBar() }
 
         binding.fullscreenTexture.surfaceTextureListener = object : android.view.TextureView.SurfaceTextureListener {
             override fun onSurfaceTextureAvailable(t: android.graphics.SurfaceTexture, w: Int, h: Int) = bind()
@@ -82,7 +85,6 @@ class FullscreenActivity : ComponentActivity() {
                 refresh()
             }
         }
-        scheduleBarHide()
     }
 
     override fun onStart() {
@@ -101,7 +103,6 @@ class FullscreenActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         ui.removeCallbacks(ticker)
-        ui.removeCallbacks(hideBar)
         // 只有自己还持有预览时才解绑，否则会把主界面刚绑好的画面拆掉
         if (Bridge.previewOwner === this) {
             detach()
@@ -177,19 +178,6 @@ class FullscreenActivity : ComponentActivity() {
     // ---------------- 交互 ----------------
 
     private fun onTouch(event: android.view.MotionEvent): Boolean {
-        when (event.actionMasked) {
-            android.view.MotionEvent.ACTION_DOWN -> {
-                downX = event.x
-                downY = event.y
-            }
-
-            android.view.MotionEvent.ACTION_UP -> {
-                val slop = 12 * resources.displayMetrics.density
-                if (abs(event.x - downX) < slop && abs(event.y - downY) < slop) toggleBar()
-            }
-
-            else -> Unit
-        }
         val forwarded = PreviewTouch.forward(
             Bridge.engine,
             Bridge.carLife,
@@ -200,19 +188,91 @@ class FullscreenActivity : ComponentActivity() {
         return forwarded || event.actionMasked == android.view.MotionEvent.ACTION_DOWN
     }
 
-    private fun toggleBar() {
-        if (binding.fullscreenBar.visibility == View.VISIBLE) {
-            binding.fullscreenBar.visibility = View.GONE
-            ui.removeCallbacks(hideBar)
-        } else {
-            binding.fullscreenBar.visibility = View.VISIBLE
-            scheduleBarHide()
+    /**
+     * 小浮钮：按住能拖走，轻点才触发。
+     *
+     * 以前是一条横跨屏幕的标题栏，盖住画面又挡触摸；改成两个小圆钮后，
+     * 只有这一小块吃事件。拖动阈值 8dp 是为了区分“手指抖了一下”和“真的要拖”，
+     * 否则轻微滑动会被当成拖动，点击就失灵了。
+     */
+    private fun bindFloating(button: View, action: () -> Unit) {
+        button.setOnTouchListener { view, event ->
+            val bar = binding.overlayBar
+            val parent = binding.fullscreenRoot
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    dragFromRawX = event.rawX
+                    dragFromRawY = event.rawY
+                    dragFromX = bar.x
+                    dragFromY = bar.y
+                    dragging = false
+                    true
+                }
+
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - dragFromRawX
+                    val dy = event.rawY - dragFromRawY
+                    if (!dragging && (abs(dx) > dragSlop || abs(dy) > dragSlop)) dragging = true
+                    if (dragging) {
+                        val maxX = (parent.width - bar.width).coerceAtLeast(0).toFloat()
+                        val maxY = (parent.height - bar.height).coerceAtLeast(0).toFloat()
+                        bar.x = (dragFromX + dx).coerceIn(0f, maxX)
+                        bar.y = (dragFromY + dy).coerceIn(0f, maxY)
+                    }
+                    true
+                }
+
+                android.view.MotionEvent.ACTION_UP -> {
+                    if (!dragging) action()
+                    true
+                }
+
+                android.view.MotionEvent.ACTION_CANCEL -> {
+                    dragging = false
+                    true
+                }
+
+                else -> true
+            }
         }
     }
 
-    private fun scheduleBarHide() {
-        ui.removeCallbacks(hideBar)
-        ui.postDelayed(hideBar, BAR_AUTO_HIDE_MS)
+    /**
+     * 唤起手机端的语音助手。
+     *
+     * 先走 CarLife 的车机语音控制消息（0x10066）：这条是真的“车机让手机起语音”，
+     * 由发送端去起识别并录手机麦克风，我们这边不碰 AudioRecord，不会和投屏音频抢设备。
+     *
+     * 但 0x10066 是新版发送端才认的（日志里 CarWith 对它的应答是写失败），
+     * 所以发不出去时退一步直接叫系统语音助手——识别本来就在手机端做，
+     * 绕开协议一样能说话，只是少了一层“假装车机在请求”的包装。
+     */
+    private fun voice() {
+        val client = Bridge.carLife
+        if (client != null && client.sendVoiceStart()) {
+            toast("已唤起语音，请对着手机说话")
+            return
+        }
+        if (launchAssistant()) {
+            toast("已唤起手机语音助手，请说话")
+        } else {
+            toast("语音助手没响应，检查系统里的默认助手设置")
+        }
+    }
+
+    /** 依次尝试两种标准入口；都失败才算真失败。 */
+    private fun launchAssistant(): Boolean {
+        val attempts = listOf(
+            Intent(Intent.ACTION_VOICE_COMMAND),
+            Intent(Intent.ACTION_ASSIST).addCategory(Intent.CATEGORY_DEFAULT),
+        )
+        for (intent in attempts) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val ok = runCatching { startActivity(intent) }.isSuccess
+            MLog.i("[APP] 语音入口 ${intent.action} ${if (ok) "已打开" else "打不开"}")
+            if (ok) return true
+        }
+        return false
     }
 
     private fun capture() {
@@ -243,6 +303,13 @@ class FullscreenActivity : ComponentActivity() {
             hide(WindowInsetsCompat.Type.systemBars())
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
-        MLog.i("[APP] 进入全屏预览")
+        // 全屏页是 sensorLandscape、主界面是 portrait，进来一定要转一次屏。
+        // 转屏会让发送端重启采集，车机那边就空几秒——把当时的尺寸记下来，
+        // 下次“车机退出”能立刻判断是不是撞在这个窗口上。
+        val metrics = resources.displayMetrics
+        MLog.i(
+            "[APP] 进入全屏预览（${if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) "横屏" else "竖屏"}" +
+                " ${metrics.widthPixels}x${metrics.heightPixels}）",
+        )
     }
 }

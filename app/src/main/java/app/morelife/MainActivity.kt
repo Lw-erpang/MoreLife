@@ -417,6 +417,7 @@ class MainActivity : ComponentActivity() {
         applyRow(binding.dotWifi, binding.stateWifi, wifiRow(snapshot))
         applyRow(binding.dotSender, binding.stateSender, snapshot.sender)
         applyRow(binding.dotDash, binding.stateDash, snapshot.dash)
+        applyRow(binding.dotKeys, binding.stateKeys, snapshot.keys)
         applyRow(binding.dotStream, binding.stateStream, snapshot.stream)
 
         val vehicle = Garage.active()
@@ -836,6 +837,12 @@ class MainActivity : ComponentActivity() {
             list += Manifest.permission.ACCESS_COARSE_LOCATION
             list += Manifest.permission.ACCESS_FINE_LOCATION
         }
+        // 车把按键要读配对设备与 A2DP 状态；没给也不拦着投屏，只是收不到手把键
+        if (Build.VERSION.SDK_INT >= 31) {
+            list += Manifest.permission.BLUETOOTH_CONNECT
+        }
+        // 语音输入：投屏时把本机麦克风送进 CarLife 语音通道
+        list += Manifest.permission.RECORD_AUDIO
         return list.distinct().toTypedArray()
     }
 
@@ -877,7 +884,7 @@ class MainActivity : ComponentActivity() {
 
     /**
      * 诊断报告：自检要连端口，会阻塞几百毫秒到两秒，所以先弹空壳再后台填内容。
-     * 生成的文本同时可复制、可分享（落成 txt 走 FileProvider），并按车留一份缓存。
+     * 生成的文本同时可复制、可分享（落成 ZIP 走 FileProvider，含落盘日志与崩溃记录），并按车留一份缓存。
      */
     private fun showDiag() {
         val view = TextView(this).apply {
@@ -931,9 +938,12 @@ class MainActivity : ComponentActivity() {
         val uri = file?.let {
             runCatching { FileProvider.getUriForFile(this, "$packageName.files", it) }.getOrNull()
         }
+        // 导出的是 ZIP 包（摘要 + 落盘日志 + 崩溃记录），类型要跟着改，
+        // 否则部分接收方会把它当成纯文本打开，附件反而更难看。
+        val mime = if (file?.name?.endsWith(".zip") == true) "application/zip" else "text/plain"
         val intent = if (uri != null) {
             Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
+                type = mime
                 putExtra(Intent.EXTRA_STREAM, uri)
                 putExtra(Intent.EXTRA_SUBJECT, "MoreLife 诊断报告")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

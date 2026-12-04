@@ -15,6 +15,8 @@ import app.morelife.audio.AudioOut
 import app.morelife.carlife.CarLifeWire
 import app.morelife.carlife.SenderDetector
 import app.morelife.dash.IpBook
+import app.morelife.keys.BikeBluetooth
+import app.morelife.keys.HandlebarKeys
 import java.io.File
 import java.net.Inet4Address
 import java.net.InetAddress
@@ -23,6 +25,8 @@ import java.net.Socket
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 /**
  * 诊断报告：把“现场”一次性打包——设备、权限、网络、端口连通性、链路状态、完整日志。
@@ -65,6 +69,10 @@ object Diag {
         builder.append("\n—— 配置 ——\n")
         builder.append("兜底画布：").append(Config.fallbackWidth).append('×').append(Config.fallbackHeight)
             .append(" @ ").append(Config.targetFps).append("fps\n")
+        builder.append("仪表画布：").append(
+            if (Config.canvasWidth > 0) "${Config.canvasWidth}×${Config.canvasHeight}（上次 cmd16 学到）"
+            else "尚未学到（本次启动按兜底画布请求）",
+        ).append('\n')
         builder.append("通路策略：").append(Config.videoMode)
             .append(" · 底部留黑 ").append(Config.bottomInsetPx).append("px\n")
         val audioLine = when {
@@ -75,6 +83,9 @@ object Diag {
         builder.append("音频：").append(audioLine).append('\n')
         builder.append("绑定热点网络：").append(if (Config.bindProcessToBike) "是" else "否").append('\n')
 
+        builder.append("\n—— 车把按键 ——\n")
+        builder.append(keysBlock(context))
+
         builder.append("\n—— 音频 ——\n")
         builder.append(audioBlock(context))
 
@@ -82,9 +93,9 @@ object Diag {
         requiredPermissionRows(context).forEach { (name, granted) ->
             builder.append(if (granted) "[OK] " else "[!!] ").append(shortName(name)).append('\n')
         }
-        optionalPermissionRows(context).forEach { (name, granted) ->
+        optionalPermissionRows(context).forEach { (name, granted, note) ->
             builder.append(if (granted) "[OK] " else "[--] ").append(shortName(name))
-                .append(if (granted) "" else "（可选，仅影响读取 Wi-Fi 名称）").append('\n')
+                .append(if (granted) "" else "（可选，$note）").append('\n')
         }
 
         builder.append("\n—— 网络 ——\n")
@@ -100,6 +111,46 @@ object Diag {
 
         builder.append("\n—— 日志 ——\n")
         builder.append(MLog.dump()).append('\n')
+        return builder.toString()
+    }
+
+    // ---------------- 车把按键 ----------------
+
+    /**
+     * 手把键全走蓝牙 AVRCP：投屏画面再正常，蓝牙没连上也不会有任何反应。
+     *
+     * 这里刻意分开写「链路状态」和「有没有收到键」：A2DP 未连不等于按键不可用
+     * （CFMOTO 这类仪表只有 HFP/AVRCP），混成一句话会把排查带偏。
+     */
+    private fun keysBlock(context: Context): String {
+        val builder = StringBuilder()
+        builder.append("接管：").append(if (Config.keysEnabled) "开" else "关")
+            .append(" · 捕获中：").append(if (HandlebarKeys.capturing) "是" else "否").append('\n')
+        builder.append("本次收到：").append(HandlebarKeys.keysSeen).append(" 个键 · ")
+            .append(HandlebarKeys.volumeSeen).append(" 次音量事件")
+        val lastKey = HandlebarKeys.lastKeyAt
+        if (lastKey > 0) {
+            val ago = (android.os.SystemClock.elapsedRealtime() - lastKey) / 1000
+            builder.append(" · 最近一次 ").append(ago).append("s 前")
+        }
+        builder.append('\n')
+        builder.append("长按阈值：").append(HandlebarKeys.longPressMs(context))
+            .append("ms · 连发间隔 ").append(HandlebarKeys.REPEAT_MS).append("ms\n")
+        builder.append("蓝牙链路：").append(BikeBluetooth.linkState(context)).append('\n')
+        if (!BikeBluetooth.hasPermission(context)) {
+            return builder.toString()
+        }
+        val adapter = BikeBluetooth.adapter(context) ?: return builder.toString()
+        builder.append("A2DP：").append(if (BikeBluetooth.a2dpConnected(context)) "已连接" else "未连接")
+            .append(" · HFP：")
+            .append(
+                if (runCatching {
+                        adapter.getProfileConnectionState(android.bluetooth.BluetoothProfile.HEADSET) ==
+                            android.bluetooth.BluetoothProfile.STATE_CONNECTED
+                    }.getOrDefault(false)
+                ) "已连接" else "未连接",
+            )
+            .append('\n')
         return builder.toString()
     }
 
@@ -139,6 +190,17 @@ object Diag {
             .append(" · 出口 ").append(AudioOut.Stats.route)
             .append(" · 已播放 ").append(AudioOut.Stats.writtenKb).append("KB")
             .append(if (AudioOut.Stats.note.isBlank()) "" else " · ${AudioOut.Stats.note}")
+            .append('\n')
+        // 输入侧目前不采集：语音走 CarLife 的 0x10066 让发送端自己录，
+        // 发不出去时退到系统语音助手。这里写清楚，免得以后误以为有采集线程没起来。
+        val mic = runCatching {
+            manager.getDevices(AudioManager.GET_DEVICES_INPUTS)
+                .joinToString(", ") { "${deviceName(it.type)}·${it.productName}" }
+        }.getOrDefault("读取失败")
+        val recording = granted(context, Manifest.permission.RECORD_AUDIO)
+        builder.append("输入设备：").append(mic).append('\n')
+        builder.append("输入采集：本应用不录音（语音交给发送端 / 系统助手）· RECORD_AUDIO ")
+            .append(if (recording) "已授予" else "未授予")
             .append('\n')
         return builder.toString()
     }
@@ -339,13 +401,32 @@ object Diag {
                 )
             }
 
-            // 3b. CarLife 发送端回环端口
-            val cmd = probePort("127.0.0.1", CarLifeWire.PORT_CMD, portTimeoutMs, null)
-            val video = probePort("127.0.0.1", CarLifeWire.PORT_VIDEO, portTimeoutMs, null)
+            // 3b. CarLife 发送端端口：回环，以及部分固件绑定的 Wi-Fi 网卡地址
+            val senderHosts = buildList {
+                add("127.0.0.1")
+                localIp?.hostAddress?.let { add(it) }
+            }.distinct()
+            val cmdProbes = senderHosts.associateWith { host ->
+                probePort(host, CarLifeWire.PORT_CMD, portTimeoutMs, if (host == "127.0.0.1") null else network)
+            }
+            val videoProbes = senderHosts.associateWith { host ->
+                probePort(host, CarLifeWire.PORT_VIDEO, portTimeoutMs, if (host == "127.0.0.1") null else network)
+            }
+            val senderHost = cmdProbes.entries.firstOrNull { it.value.startsWith("开放") }?.key
             result += Check(
                 "CarLife 发送端端口",
-                cmd.startsWith("开放"),
-                "cmd ${CarLifeWire.PORT_CMD} $cmd · video ${CarLifeWire.PORT_VIDEO} $video",
+                senderHost != null,
+                buildString {
+                    cmdProbes.forEach { (host, state) ->
+                        append("cmd $host:${CarLifeWire.PORT_CMD} $state；")
+                    }
+                    videoProbes.forEach { (host, state) ->
+                        append("video $host:${CarLifeWire.PORT_VIDEO} $state；")
+                    }
+                    if (senderHost != null && senderHost != "127.0.0.1") {
+                        append("发送端绑在网卡地址上，已按该地址连接")
+                    }
+                },
             )
         }
 
@@ -382,10 +463,24 @@ object Diag {
         return list.map { it to granted(context, it) }
     }
 
-    /** Android 13 起读 Wi-Fi 名称仍要位置权限，但它不影响投屏本身，单列。 */
-    private fun optionalPermissionRows(context: Context): List<Pair<String, Boolean>> {
-        if (Build.VERSION.SDK_INT < 33) return emptyList()
-        return listOf(Manifest.permission.ACCESS_FINE_LOCATION to granted(context, Manifest.permission.ACCESS_FINE_LOCATION))
+    /**
+     * 可选权限：不影响投屏主链路，但缺了会有明确的功能缺口，所以单列出来并写清代价。
+     */
+    private fun optionalPermissionRows(context: Context): List<Triple<String, Boolean, String>> {
+        val rows = mutableListOf<Triple<String, Boolean, String>>()
+        if (Build.VERSION.SDK_INT >= 33) {
+            rows += Triple(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                granted(context, Manifest.permission.ACCESS_FINE_LOCATION),
+                "仅影响读取 Wi-Fi 名称",
+            )
+        }
+        rows += Triple(
+            Manifest.permission.RECORD_AUDIO,
+            granted(context, Manifest.permission.RECORD_AUDIO),
+            "语音输入要它，发送端录音时才算必需",
+        )
+        return rows
     }
 
     private fun granted(context: Context, permission: String): Boolean =
@@ -435,16 +530,45 @@ object Diag {
 
     // ---------------- 导出 ----------------
 
-    /** 写到 cacheDir/diag/，交给 FileProvider 分享出去。 */
+    /**
+     * 打包成 ZIP：summary.txt + 当前日志 + 上一份轮转日志 + 崩溃记录。
+     *
+     * 只分享一个 txt 的时候，真出问题那一次往往已经滚动出内存缓冲区了，
+     * 拿到的报告里没有任何现场。ZIP 里的日志文件是落盘的那份，进程被杀也在。
+     *
+     * 所有内容都过一遍 [Redact]：热点密码、PSK、车辆口令不进报告。
+     */
     fun export(context: Context, text: String): File? = runCatching {
         val dir = File(context.cacheDir, "diag")
         if (!dir.exists() && !dir.mkdirs()) return null
-        val name = "morelife-diag-" +
-            SimpleDateFormat("MMdd-HHmmss", Locale.US).format(Date()) + ".txt"
-        val file = File(dir, name)
-        file.writeText(text)
+        val stamp = SimpleDateFormat("MMdd-HHmmss", Locale.US).format(Date())
+        val file = File(dir, "morelife-diag-$stamp.zip")
+        // 摘要里已经有一份内存日志，打包时掐掉——完整日志在 logs/ 下，没必要存两遍
+        val summary = text.substringBefore("\n—— 日志 ——").trimEnd() +
+            "\n\n（完整日志见 logs/ 目录）\n"
+        ZipOutputStream(file.outputStream().buffered()).use { zip ->
+            zip.put("summary.txt", Redact.of(summary))
+            val logs = MLog.files()
+            if (logs.isEmpty()) {
+                zip.put("logs/no-log-yet.txt", "日志文件尚未生成\n")
+            } else {
+                logs.forEach { log ->
+                    zip.put("logs/${log.name}", Redact.of(log.readText()))
+                }
+            }
+        }
+        // 只留最新一个包，cache 目录不该越攒越大
+        dir.listFiles()
+            ?.filter { it != file && it.name.startsWith("morelife-diag-") }
+            ?.forEach { runCatching { it.delete() } }
         file
     }.getOrNull()
+
+    private fun ZipOutputStream.put(name: String, content: String) {
+        putNextEntry(ZipEntry(name))
+        write(content.toByteArray(Charsets.UTF_8))
+        closeEntry()
+    }
 
     private fun appVersion(context: Context): String = runCatching {
         val info = context.packageManager.getPackageInfo(context.packageName, 0)

@@ -8,8 +8,11 @@ import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.SystemClock
 import app.morelife.core.Config
+import app.morelife.core.Hex
 import app.morelife.core.LinkState
+import app.morelife.core.PortOwner
 import app.morelife.core.Stage
+import app.morelife.core.Timing
 import app.morelife.core.sleepQuietly
 import app.morelife.core.worker
 import app.morelife.net.WifiBikeLink
@@ -25,6 +28,7 @@ import java.net.Socket
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -49,8 +53,12 @@ class DashSession(
         const val PORT_PROBE = 10930
         val LISTEN_PORTS = intArrayOf(PORT_DATA, PORT_MEDIA, PORT_CTRL)
 
-        const val PROBE_CONNECT_MS = 900
-        const val PROBE_READ_MS = 1_200
+        /*
+         * 探测超时对齐 MotoLife 6.12.24：先 700ms 裸 TCP 把错误地址筛掉，再 800ms 等 PXC 应答。
+         * 仪表对探测的应答是毫秒级的，真正拖时间的永远是“地址不对”时的 connect 超时。
+         */
+        const val PROBE_CONNECT_MS = 700
+        const val PROBE_READ_MS = 800
         const val PROBE_SCAN_CONNECT_MS = 500
         const val PROBE_SCAN_READ_MS = 700
         const val PROBE_SCAN_THREADS = 20
@@ -66,6 +74,14 @@ class DashSession(
 
     @Volatile
     private var rearmStreak = 0
+    /** 未知指令只在前几次带载荷，之后只计数——仪表一旦周期性重发，日志不能被它刷满。 */
+    private val unknownCtrl = ConcurrentHashMap<Int, Int>()
+    private val unknownMedia = ConcurrentHashMap<Int, Int>()
+
+    /** 监听端口连续绑不上的次数，用于 1→2→4→8→15s 的退避。 */
+    @Volatile
+    private var bindFailStreak = 0
+
     private val clients = Collections.synchronizedList(ArrayList<Socket>())
     private val servers = ArrayList<ServerSocket>()
     private val heartbeats = Collections.synchronizedList(ArrayList<Thread>())
@@ -87,7 +103,17 @@ class DashSession(
 
     @Volatile
     private var servedFrames = 0L
+
+    @Volatile
     private var emptyPulls = 0
+
+    /** 走“断流兜底”重放出去的帧数：和真的新帧分开计，免得看起来像一直在出画。 */
+    @Volatile
+    private var replayServed = 0L
+
+    /** 投送心跳的上一次输出时刻；配合 supervisor 每 10 秒一行，用来看“是哪一段停了”。 */
+    @Volatile
+    private var lastReportAt = 0L
 
     @Volatile
     private var lastBikeAt = 0L
@@ -174,9 +200,20 @@ class DashSession(
     private fun listen() {
         val ip = localIp ?: return
         for (port in LISTEN_PORTS) {
-            val server = ServerSocket().apply {
-                reuseAddress = true
-                bind(InetSocketAddress(ip, port), 50)
+            val server = try {
+                ServerSocket().apply {
+                    reuseAddress = true
+                    bind(InetSocketAddress(ip, port), 50)
+                }
+            } catch (error: Exception) {
+                // 只记“地址已被占用”没有意义：真正要回答的是谁占着它。
+                val owner = PortOwner.describe(context, port)
+                log(
+                    "[PXC] :$port 绑定失败 ${error.javaClass.simpleName}" +
+                        (owner?.let { "，占用者 $it" } ?: "，占用者未知"),
+                )
+                LinkState.setDash("端口 $port 被占用", Stage.ERROR)
+                continue
             }
             servers += server
             worker("morelife-accept-$port") {
@@ -210,8 +247,23 @@ class DashSession(
                 }
             }
         }
+        if (servers.isEmpty()) {
+            bindFailStreak++
+            log("[PXC] 三个端口都不可用（第 $bindFailStreak 次），${bindRetryDelay() / 1000}s 后重试")
+            return
+        }
+        bindFailStreak = 0
         log("[PXC] 监听 ${LISTEN_PORTS.joinToString()} @ ${ip.hostAddress}")
         LinkState.setDash("等待仪表连接", Stage.WAIT)
+    }
+
+    /** 绑定失败后的重试间隔：同一端口被别的进程长期占着时，不要每秒撞一次。 */
+    private fun bindRetryDelay(): Long = when (bindFailStreak) {
+        0, 1 -> 1_000L
+        2 -> 2_000L
+        3 -> 4_000L
+        4 -> 8_000L
+        else -> 15_000L
     }
 
     /** 主动探测：先试历史地址与网关，再扫同网段 /24。 */
@@ -274,6 +326,7 @@ class DashSession(
             return false
         }
         return try {
+            socket.tcpNoDelay = true
             socket.connect(InetSocketAddress(ip, PORT_PROBE), connectMs)
             socket.soTimeout = readMs
             val json = """{"phoneType":"Android","packageName":"app.morelife"}"""
@@ -316,6 +369,9 @@ class DashSession(
 
             PxcFrame.CMD_CLIENT_INFO -> replyClientInfo(frame, out)
             PxcFrame.CMD_CHECK_SN -> replyCheckSn(frame, out)
+            // 仪表对我们 2 秒一次心跳的回执。这不是“未知指令”，之前被归到未知里，
+            // 排查黑屏时很容易把它当成“仪表还在索要什么能力”。
+            PxcFrame.CMD_HEARTBEAT_ACK -> Unit
             PxcFrame.CMD_QUERY_SPEED -> PxcFrame(PxcFrame.CMD_QUERY_SPEED_ACK, ByteArray(0)).write(out)
             PxcFrame.CMD_HEARTBEAT -> PxcFrame(PxcFrame.CMD_HEARTBEAT_ACK, ByteArray(0)).write(out)
             PxcFrame.CMD_TIME_SYNC -> PxcFrame(PxcFrame.CMD_TIME_SYNC_ACK, TimeSync.now()).write(out)
@@ -325,7 +381,23 @@ class DashSession(
             PxcFrame.CMD_MEDIA_FEATURE,
             PxcFrame.CMD_SOCK_SERVER_INFO,
             -> PxcFrame(frame.cmd + 1, ByteArray(0)).write(out)
+
+            // 之前这里没有 else：仪表新加的指令被静默丢掉，我们连“它还想说什么”都不知道。
+            else -> noteUnknown("ctrl", frame.cmd, frame.payload)
         }
+    }
+
+    /**
+     * 未知指令打个记号。前 3 次把载荷前 24 字节按 hex 打出来（足够看出 protobuf 字段号
+     * 和是否 ASCII），之后只累加次数，避免周期性心跳类指令把日志刷爆。
+     */
+    private fun noteUnknown(channel: String, cmd: Int, payload: ByteArray) {
+        val counter = if (channel == "ctrl") unknownCtrl else unknownMedia
+        val times = (counter[cmd] ?: 0) + 1
+        counter[cmd] = times
+        if (times > 3) return
+        val name = if (channel == "ctrl") "0x${cmd.toString(16)}" else "cmd$cmd"
+        log("[PXC] 未知指令($channel) $name 第 $times 次，${payload.size}B: ${Hex.dump(payload)}")
     }
 
     private fun replyClientInfo(frame: PxcFrame, out: OutputStream) {
@@ -414,6 +486,9 @@ class DashSession(
                 targetHeight = requestHeight
 
                 val actual = engine.resolveCaptureSize(requestWidth, requestHeight, fpsHint)
+                // 记住车机这次真正要的画布：下次启动的第一个编码请求就能按它下发，
+                // 省掉一轮“先按兜底尺寸编码、再重协商”的来回。
+                Config.rememberCanvas(requestWidth, requestHeight)
 
                 val reply = ByteBuffer.allocate(9).order(ByteOrder.LITTLE_ENDIAN)
                 reply.putInt(0, 2) // 编码器：H.264
@@ -447,7 +522,14 @@ class DashSession(
 
             114 -> {
                 lastPullAt = SystemClock.elapsedRealtime()
-                val frame = engine.pollDashFrame(1_500)
+                var frame = engine.pollDashFrame(1_500)
+                var replayed = false
+                if (frame == null) {
+                    // 拿不到新帧时把上一张关键帧顶上去：车机是拉一次等一帧的模型，
+                    // 连续空拉几秒就认定断流——轻则重建，重则直接退出投屏应用。
+                    frame = engine.replayDashFrame()
+                    replayed = frame != null
+                }
                 if (frame != null) {
                     val size = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN)
                         .putInt(0, frame.size).array()
@@ -456,17 +538,28 @@ class DashSession(
                         out.write(frame)
                         out.flush()
                     }
-                    servedFrames++
-                    emptyPulls = 0
-                    // 首帧和每次数量里程碑都留痕迹：黑屏时能立刻分清“没发”还是“发了没解出来”
-                    if (servedFrames == 1L) {
-                        log("[PXC] 首帧已发送 ${frame.size}B")
-                    } else if (servedFrames % 250L == 0L) {
-                        log("[PXC] 已投送 $servedFrames 帧，最新 ${frame.size}B")
-                    }
-                    if (servedFrames % 50L == 1L) {
-                        LinkState.setStream("投送中 · ${servedFrames} 帧", Stage.OK)
-                        LinkState.setDash("投送中 · ${servedFrames} 帧", Stage.OK)
+                    if (replayed) {
+                        replayServed++
+                        if (replayServed == 1L || replayServed % 20L == 0L) {
+                            log(
+                                "[PXC] 断流兜底：重放上一关键帧 ${frame.size}B" +
+                                    "（本次会话累计 $replayServed 帧，等发送端恢复）",
+                            )
+                        }
+                    } else {
+                        servedFrames++
+                        emptyPulls = 0
+                        engine.onDashFrameServed()
+                        // 首帧和每次数量里程碑都留痕迹：黑屏时能立刻分清“没发”还是“发了没解出来”
+                        if (servedFrames == 1L) {
+                            log("[PXC] 首帧已发送 ${frame.size}B ${Timing.tag()}（自点开始）")
+                        } else if (servedFrames % 250L == 0L) {
+                            log("[PXC] 已投送 $servedFrames 帧，最新 ${frame.size}B")
+                        }
+                        if (servedFrames % 50L == 1L) {
+                            LinkState.setStream("投送中 · ${servedFrames} 帧", Stage.OK)
+                            LinkState.setDash("投送中 · ${servedFrames} 帧", Stage.OK)
+                        }
                     }
                 } else {
                     emptyPulls++
@@ -475,12 +568,17 @@ class DashSession(
                     }
                 }
             }
+
+            // 媒体通道同样不能吞：画布/拉帧之外还有哪些能力，只能从这些未知 cmd 里看出来。
+            else -> noteUnknown("media", cmd, body)
         }
     }
 
     private fun supervisor() {
         while (running.get()) {
-            if (!sleepQuietly(2_000)) return
+            // 1 秒一次：以前是 2 秒，最坏情况 Wi-Fi 0.1 秒就绪也要等到 2.5 秒才 bind，
+            // 而“点开始到出画”总共就那几秒，这一项白扔一两秒很不划算。
+            if (!sleepQuietly(1_000)) return
             if (!running.get()) return
             val now = SystemClock.elapsedRealtime()
             val manager = context.getSystemService(ConnectivityManager::class.java)
@@ -499,20 +597,56 @@ class DashSession(
                 rearm("Wi-Fi 地址丢失", 2_000L)
                 continue
             }
-            if (localIp == null || currentIp.hostAddress != localIp?.hostAddress) {
-                rearm("Wi-Fi 地址变化", 500L)
+            if (localIp == null) {
+                // 预热阶段先起服务、后连 Wi-Fi：网络一到就地接管，不再等下一轮 rearm
+                // （rearm 会关连接、拿锁、再睡 500ms，等于把 Wi-Fi 刚连上的那一秒浪费掉）。
+                val ready = synchronized(cycleLock) { bindBikeNetwork() }
+                if (ready) {
+                    log("[PXC] Wi-Fi 就绪，立即接管 ${localIp?.hostAddress} 候选网关 $gatewayCandidates")
+                    synchronized(cycleLock) { listen() }
+                    probe()
+                }
                 continue
             }
+            if (currentIp.hostAddress != localIp?.hostAddress) {
+                rearm("Wi-Fi 地址变化", 300L)
+                continue
+            }
+            var allPortsFailed = false
             val listenerClosed = synchronized(cycleLock) {
-                servers.isEmpty() || servers.any { it.isClosed }
+                allPortsFailed = servers.isEmpty()
+                allPortsFailed || servers.any { it.isClosed }
             }
             if (listenerClosed) {
-                rearm("监听端口已关闭", 1_000L)
+                rearm(
+                    if (allPortsFailed) "监听端口不可用" else "监听端口已关闭",
+                    if (allPortsFailed) bindRetryDelay() else 1_000L,
+                )
                 continue
             }
             if (live.get() == 0 && lastBikeAt > 0 && now - lastBikeAt > 5_000) {
                 rearm("仪表断开", 1_500L)
                 continue
+            }
+            // 投送心跳：每 10 秒一行。画面停住时先看这行，就能分清是哪一段停了：
+            // 「最近拉帧」不再更新＝仪表不再要画面；拉帧在更新但帧数不涨＝枢纽里没帧。
+            if (live.get() > 0) {
+                if (now - lastReportAt >= 10_000) {
+                    lastReportAt = now
+                    val pullAgo = if (lastPullAt > 0) now - lastPullAt else -1L
+                    log(
+                        "[PXC] 投送 $servedFrames 帧 · 空拉 $emptyPulls 次 · 最近拉帧 " +
+                            when {
+                                pullAgo < 0 -> "还未拉过"
+                                pullAgo < 1_000 -> "刚刚"
+                                else -> "${pullAgo / 1000}s 前"
+                            } +
+                            " · 连接 ${live.get()} 路 · ${engine.modeLabel()}" +
+                            if (replayServed > 0) " · 兜底重放 $replayServed" else "",
+                    )
+                }
+            } else {
+                lastReportAt = now
             }
             if (captureSeen && servedFrames > 0 && live.get() > 0 &&
                 lastActivityAt > 0 && now - lastActivityAt > 20_000
@@ -520,8 +654,12 @@ class DashSession(
                 rearm("仪表长时间无请求", 1_000L)
                 continue
             }
-            if (captureSeen && servedFrames > 0 && lastPullAt > 0 && now - lastPullAt > 12_000) {
-                rearm("拉帧停滞", 1_000L)
+            /*
+             * 拉帧停滞：车机每帧都来要，我们却连续这么久给不出新帧，说明发送端真断了。
+             * 12 秒太晚——车机自己十秒左右就断开重连，等它断反而多一轮往返，所以收到 8 秒。
+             */
+            if (captureSeen && servedFrames > 0 && lastPullAt > 0 && now - lastPullAt > 8_000) {
+                rearm("拉帧停滞", 500L)
                 continue
             }
             if (live.get() == 0 && now - lastProbeAt > 10_000) {
@@ -537,7 +675,7 @@ class DashSession(
                 val streak = if (reason == rearmReason) rearmStreak + 1 else 1
                 rearmReason = reason
                 rearmStreak = streak
-                log("[PXC] 重建链路：$reason（第 $streak 次）")
+                log("[PXC] 重建链路：$reason（第 $streak 次，本次投送 $servedFrames 帧、空拉 $emptyPulls 次）")
                 LinkState.setDash("链路重连：$reason", Stage.WAIT)
                 synchronized(cycleLock) {
                     closeConnections()

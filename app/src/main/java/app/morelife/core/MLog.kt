@@ -24,6 +24,7 @@ object MLog {
     private const val FILE_MAX_BYTES = 384 * 1024L
     private const val FILE_NAME = "morelife.log"
     private const val FILE_PREV = "morelife.1.log"
+    private const val CRASH_NAME = "morelife-crash.log"
 
     private val lines = ArrayDeque<String>()
     private val stamp = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
@@ -41,6 +42,32 @@ object MLog {
 
     /** 落盘目录，供诊断导出时随包带走。 */
     fun file(): File? = logFile
+
+    /**
+     * 日志目录里所有还有内容的文件：当前日志、轮转出来的上一份、崩溃记录。
+     * 顺序就是诊断包里希望看到的顺序（越新越靠前）。
+     */
+    fun files(): List<File> {
+        val dir = logFile?.parentFile ?: return emptyList()
+        return listOf(CRASH_NAME, FILE_NAME, FILE_PREV)
+            .map { File(dir, it) }
+            .filter { it.isFile && it.length() > 0 }
+    }
+
+    /**
+     * 崩溃记录单独落一份。
+     *
+     * 主日志是滚动的，最坏情况下崩溃堆栈可能刚好被后来的日志挤进轮转文件甚至挤掉；
+     * 单独一份只追加不轮转，代价是几百字节，换来的是“闪退后还有证据”。
+     */
+    fun recordCrash(text: String) {
+        val dir = logFile?.parentFile ?: return
+        runCatching {
+            val file = File(dir, CRASH_NAME)
+            if (file.length() > 256 * 1024L) file.delete()
+            file.appendText(text)
+        }
+    }
 
     /**
      * 启动落盘线程。重复调用安全，只有第一次生效。

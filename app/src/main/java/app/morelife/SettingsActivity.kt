@@ -252,6 +252,8 @@ class SettingsActivity : ComponentActivity() {
         binding.audioRouteSpinner.alpha = if (vehicle.audioEnabled) 1f else 0.45f
         binding.audioRouteSpinner.setSelection(if (vehicle.audioForceSpeaker) 1 else 0)
         binding.bindCheck.isChecked = vehicle.bindToBike
+        binding.keysCheck.isChecked = vehicle.keysEnabled
+        binding.duckCheck.isChecked = vehicle.duckMusic
         renderThemeOptions()
         bindingFields = false
     }
@@ -276,6 +278,8 @@ class SettingsActivity : ComponentActivity() {
             audioEnabled = binding.audioCheck.isChecked,
             audioForceSpeaker = binding.audioRouteSpinner.selectedItemPosition == 1,
             bindToBike = binding.bindCheck.isChecked,
+            keysEnabled = binding.keysCheck.isChecked,
+            duckMusic = binding.duckCheck.isChecked,
         )
         val saved = Garage.save(updated)
         currentId = saved.id
@@ -458,9 +462,12 @@ class SettingsActivity : ComponentActivity() {
         val uri = file?.let {
             runCatching { FileProvider.getUriForFile(this, "$packageName.files", it) }.getOrNull()
         }
+        // 导出的是 ZIP 包（摘要 + 落盘日志 + 崩溃记录），类型要跟着改，
+        // 否则部分接收方会把它当成纯文本打开，附件反而更难看。
+        val mime = if (file?.name?.endsWith(".zip") == true) "application/zip" else "text/plain"
         val intent = if (uri != null) {
             Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
+                type = mime
                 putExtra(Intent.EXTRA_STREAM, uri)
                 putExtra(Intent.EXTRA_SUBJECT, "MoreLife 诊断报告")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

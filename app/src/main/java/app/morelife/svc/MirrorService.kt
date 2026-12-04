@@ -18,11 +18,17 @@ import app.morelife.carlife.CarLifeClient
 import app.morelife.core.Config
 import app.morelife.core.LinkState
 import app.morelife.core.MLog
+import app.morelife.core.Row
 import app.morelife.core.Stage
+import app.morelife.core.Timing
 import app.morelife.core.sleepQuietly
 import app.morelife.core.worker
 import app.morelife.dash.DashIdentity
 import app.morelife.dash.DashSession
+import app.morelife.keys.BikeA2dpKeeper
+import app.morelife.keys.BikeBluetooth
+import app.morelife.keys.HandlebarController
+import app.morelife.keys.HandlebarKeys
 import app.morelife.net.WifiBikeLink
 import app.morelife.video.VideoEngine
 
@@ -47,6 +53,8 @@ class MirrorService : Service() {
     private var engine: VideoEngine? = null
     private var dash: DashSession? = null
     private var carLife: CarLifeClient? = null
+    private var keys: HandlebarController? = null
+    private var bikeBt: BikeA2dpKeeper? = null
 
     @Volatile
     private var active = false
@@ -97,13 +105,20 @@ class MirrorService : Service() {
             return
         }
         MLog.i("[SVC] 启动投屏")
+        Timing.mark()
         active = true
         LinkState.setRunning(true)
         acquireLocks()
 
         val wifi = WifiBikeLink(this) { MLog.i(it) }
         wifiLink = wifi
-        wifi.connect(Config.bikeSsid, Config.bikePassword)
+        /*
+         * 注意这里**故意不先连 Wi-Fi**（对齐 MotoLife 6.12.24 的“预热并行”）：
+         * 解码器、仪表端口、CarLife 回环握手都不依赖网络，先起来；
+         * 连热点放最后，因为 connect() 在主线程上可能做 release/adoptExisting/startScan，
+         * 几百毫秒就够把下面三步挡住。Wi-Fi 真连上后 DashSession 的 supervisor
+         * 会在 1 秒内就地 bind（见“Wi-Fi 就绪，立即接管”那行日志）。
+         */
 
         val video = VideoEngine { MLog.i(it) }
         engine = video
@@ -115,6 +130,8 @@ class MirrorService : Service() {
         }
         video.onSourceSize = { width, height ->
             LinkState.setStream("源 ${width}×$height · ${video.modeLabel()}", Stage.OK)
+            // 画面真的出来了，再让仪表重新读一次我们的 AVRCP 播放器
+            keys?.onMirrorReady()
         }
         video.onModeChanged = { _ ->
             val width = video.sourceWidth
@@ -136,16 +153,31 @@ class MirrorService : Service() {
             { MLog.i(it) },
             sizeProvider = {
                 val d = dash
-                if (d != null && d.targetKnown) {
-                    intArrayOf(d.targetWidth, d.targetHeight, Config.targetFps)
-                } else {
-                    intArrayOf(Config.fallbackWidth, Config.fallbackHeight, Config.targetFps)
+                when {
+                    d != null && d.targetKnown -> intArrayOf(d.targetWidth, d.targetHeight, Config.targetFps)
+                    // 上次仪表在 cmd16 里要过的画布：第一个编码请求就按它走，
+                    // 省掉“先按兜底尺寸编 → 车机下发 cmd16 → 再重协商”的往返
+                    Config.canvasWidth > 0 && Config.canvasHeight > 0 ->
+                        intArrayOf(Config.canvasWidth, Config.canvasHeight, Config.targetFps)
+
+                    else -> intArrayOf(Config.fallbackWidth, Config.fallbackHeight, Config.targetFps)
                 }
             },
         )
         carLife = client
         video.onNeedSenderKeyframe = { client.requestKeyframe() }
         client.start()
+
+        // 三步都不依赖网络，最后再连热点：scan 再慢也挡不住解码器和回环握手
+        wifi.connect(Config.bikeSsid, Config.bikePassword)
+
+        if (Config.keysEnabled) {
+            MLog.i("[BTN] 车把按键接管=开（车辆 ${Config.vehicleLabel}）")
+            startHandlebarKeys(client)
+        } else {
+            MLog.i("[BTN] 车把按键接管=关（默认关闭：接管会抢媒体焦点、钉住音量，见设置说明）")
+            LinkState.setKeys("未启用 · 可在设置里打开", Stage.OFF)
+        }
 
         Bridge.engine = video
         Bridge.carLife = client
@@ -155,6 +187,40 @@ class MirrorService : Service() {
 
         startTargetWatcher()
         startHeadlineWatcher()
+    }
+
+    /**
+     * 车把按键：蓝牙 A2DP 保活 + 媒体会话捕获。
+     *
+     * 顺序不能反——先让 A2DP 链路有着落，媒体会话的静音轨才有“车机这一路”可指；
+     * 但 A2DP 是异步连的，所以控制器自己会在每次心跳时重试指向。
+     */
+    private fun startHandlebarKeys(client: CarLifeClient) {
+        val keeper = BikeA2dpKeeper(this) { MLog.i(it) }
+        bikeBt = keeper
+        keeper.start()
+
+        val controller = HandlebarController(this, { MLog.i(it) }) { action ->
+            val code = HandlebarKeys.hardKeyOf(action)
+            if (code != null && !client.sendHardKey(code)) {
+                // 发送端还没连上时按车把是正常操作，不必当错误刷屏
+                MLog.i("[BTN] 硬键未送达（发送端未就绪）：${action.label}")
+            }
+        }
+        keys = controller
+        controller.start()
+        LinkState.setKeys(
+            if (BikeBluetooth.bikeLinked(this)) "接管中 · 车机蓝牙已连" else "接管中 · 等车机蓝牙",
+            if (BikeBluetooth.bikeLinked(this)) Stage.OK else Stage.WAIT,
+        )
+    }
+
+    private fun stopHandlebarKeys() {
+        if (keys != null) LinkState.setKeys("未接管", Stage.OFF)
+        runCatching { keys?.stop() }
+        runCatching { bikeBt?.stop() }
+        keys = null
+        bikeBt = null
     }
 
     /** 车机下发画布后，让发送端按新尺寸重新编码——尺寸对齐了才能走直通。 */
@@ -242,6 +308,7 @@ class MirrorService : Service() {
 
     private fun stopCasting() {
         if (engine == null && carLife == null) {
+            stopHandlebarKeys()
             releaseLocks()
             LinkState.reset()
             return
@@ -251,6 +318,7 @@ class MirrorService : Service() {
         Bridge.running = false
         stopTargetWatcher()
         stopHeadlineWatcher()
+        stopHandlebarKeys()
         runCatching { carLife?.stop() }
         runCatching { dash?.stop() }
         runCatching { engine?.stop() }

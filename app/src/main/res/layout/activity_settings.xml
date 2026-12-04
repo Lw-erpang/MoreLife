@@ -257,6 +257,19 @@
                 android:textColor="@color/text_value"
                 android:textSize="13sp" />
 
+            <CheckBox
+                android:id="@+id/duckCheck"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingVertical="4dp"
+                android:text="导航播报时压低音乐"
+                android:textColor="@color/text_value"
+                android:textSize="13sp" />
+
+            <TextView
+                style="@style/SettingsHint"
+                android:text="车机把导航播报单独走一条音频通道。开着这个，播报期间音乐会自动降下来，说完自己恢复；关掉则两者同音量混在一起。" />
+
             <Spinner
                 android:id="@+id/audioRouteSpinner"
                 android:layout_width="match_parent"
@@ -287,6 +300,23 @@
                 android:id="@+id/audioTestHint"
                 style="@style/SettingsHint"
                 android:text="不用连车机也能验证：点一下应该听到 440Hz 的“嘟”。听不到说明本机输出被拦了，日志里会写明音量、出口设备和被采集旁路。" />
+
+            <TextView
+                style="@style/SettingsSection"
+                android:text="车把按键" />
+
+            <CheckBox
+                android:id="@+id/keysCheck"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingVertical="4dp"
+                android:text="接管手把键（实验性，默认关闭）"
+                android:textColor="@color/text_value"
+                android:textSize="13sp" />
+
+            <TextView
+                style="@style/SettingsHint"
+                android:text="实测结论：要收到手把键就必须占用媒体会话、把媒体音量钉在中位。代价是骑行中放歌或导航播报会被暂停，车把也调不了音量；车机固件只发瞬时按键（按下 1ms 即抬起），长按拿不到，因此上/下长按连续移动、SET 长按返回都用不了。所以默认关闭。要在车机画面上操作，直接在手机预览区触摸就行（全屏页同样可触控，走触控通道，完全不碰音频）。" />
 
             <TextView
                 style="@style/SettingsSection"

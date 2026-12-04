@@ -30,52 +30,56 @@
         android:textColor="@color/overlay_text_dim"
         android:textSize="13sp" />
 
-    <!-- 顶部浮层：退出 / 截图，可点一下隐藏，避免长期遮挡画面 -->
+    <!--
+      两个小浮钮（退出 / 截图），默认停在右上角，可按住在屏幕上拖走。
+      做成小尺寸是为了尽量不要盖住画面：只有这 80dp 宽的一小块吃触摸，
+      其余区域照常透给 TextureView 转发给发送端。
+    -->
     <LinearLayout
-        android:id="@+id/fullscreenBar"
-        android:layout_width="match_parent"
+        android:id="@+id/overlayBar"
+        android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_gravity="top"
-        android:background="#80000000"
-        android:gravity="center_vertical"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="10dp"
+        android:layout_marginEnd="10dp"
+        android:background="@drawable/bg_overlay_pill"
         android:orientation="horizontal"
-        android:paddingHorizontal="10dp"
-        android:paddingVertical="8dp">
+        android:padding="3dp">
 
         <ImageView
-            android:id="@+id/fullscreenBack"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+            android:id="@+id/overlayBack"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
             android:background="@drawable/bg_round_btn"
-            android:clickable="true"
             android:contentDescription="退出全屏"
-            android:focusable="true"
             android:padding="8dp"
             android:scaleType="fitCenter"
-            android:src="@drawable/ic_back" />
-
-        <TextView
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="10dp"
-            android:layout_weight="1"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:text="全屏预览 · 可直接触控"
-            android:textColor="@color/overlay_text_dim"
-            android:textSize="12sp" />
+            android:src="@drawable/ic_back"
+            android:tint="@color/overlay_text" />
 
         <ImageView
-            android:id="@+id/fullscreenCapture"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+            android:id="@+id/overlayCapture"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:layout_marginStart="2dp"
             android:background="@drawable/bg_round_btn"
-            android:clickable="true"
             android:contentDescription="截图"
-            android:focusable="true"
             android:padding="9dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_camera"
             android:tint="@color/overlay_text" />
+
+        <ImageView
+            android:id="@+id/overlayVoice"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:layout_marginStart="2dp"
+            android:background="@drawable/bg_round_btn"
+            android:contentDescription="语音"
+            android:padding="9dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_mic"
+            android:tint="@color/overlay_text" />
     </LinearLayout>
+
 </FrameLayout>

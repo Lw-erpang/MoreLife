@@ -43,6 +43,32 @@ object CarLifeWire {
     const val TOUCH_UP = 425987
     const val TOUCH_MOVE = 425988
 
+    /**
+     * 车机硬键（HU → MD），同样走 :9340 触控通道。
+     * 载荷是 `CarlifeCarHardKeyCode{ keycode = 1 }`，键值见 [HardKey]。
+     * 语音助手另有 0x10066（:7240 cmd 通道），新版发送端已不认 0x68008 的 VR_START。
+     */
+    const val TOUCH_CAR_HARD_KEY = 425992
+    const val HU_VOICE_CONTROL = 65638
+
+    /** CarLife 车机端 SDK（CommonParams）里的硬键值。 */
+    object HardKey {
+        const val HOME = 0x01
+        const val BACK = 0x0E
+        const val SEEK_SUB = 0x0F
+        const val SEEK_ADD = 0x10
+        const val MUTE = 0x13
+        const val OK = 0x14
+        const val MOVE_LEFT = 0x15
+        const val MOVE_RIGHT = 0x16
+        const val MOVE_UP = 0x17
+        const val MOVE_DOWN = 0x18
+        const val MEDIA_START = 0x1F
+        const val MEDIA_STOP = 0x20
+        const val VR_START = 0x21
+        const val VR_STOP = 0x22
+    }
+
     private val IGNORED = intArrayOf(65560, 65563)
 
     fun ignored(serviceType: Int): Boolean = IGNORED.contains(serviceType)
@@ -116,6 +142,21 @@ object CarLifeWire {
 
     fun touchPoint(x: Int, y: Int): ByteArray =
         varint(1, x.coerceAtLeast(0)) + varint(2, y.coerceAtLeast(0))
+
+    /** 车机硬键载荷：protobuf `{ 1: keycode }`。 */
+    fun hardKey(keycode: Int): ByteArray = varint(1, keycode)
+
+    /**
+     * 语音控制载荷：protobuf `{ 1: command, 2: opt }`，两个字段都是 required。
+     *
+     * 新版发送端不再认 0x68008 的 VR_START 硬键，必须发这条 `0x10066` 消息；
+     * 手机侧收到后自己起识别（录音用的是手机麦克风，不是车机的）。
+     */
+    fun voiceControl(command: Int = VOICE_START_COMMAND, opt: Int = VOICE_START_OPT): ByteArray =
+        varint(1, command) + varint(2, opt)
+
+    const val VOICE_START_COMMAND = 1
+    const val VOICE_START_OPT = 2
 
     fun readVarints(payload: ByteArray, maxFields: Int = 16): Map<Int, Long> {
         val result = LinkedHashMap<Int, Long>()

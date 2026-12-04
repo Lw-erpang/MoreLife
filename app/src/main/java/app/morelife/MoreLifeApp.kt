@@ -45,6 +45,20 @@ class MoreLifeApp : Application() {
                     MLog.e("[APP]   at $frame")
                 }
                 MLog.flushBlocking()
+                // 主日志会轮转，崩溃单独留一份，导出的诊断包里不会被挤掉
+                MLog.recordCrash(
+                    buildString {
+                        append("===== ")
+                        append(
+                            java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
+                                .format(java.util.Date()),
+                        )
+                        append(" =====\n")
+                        append(if (onMain) "主线程" else "后台线程").append(" @").append(thread.name)
+                        append('\n')
+                        append(android.util.Log.getStackTraceString(error)).append('\n')
+                    },
+                )
             }
             if (onMain) {
                 previous?.uncaughtException(thread, error)

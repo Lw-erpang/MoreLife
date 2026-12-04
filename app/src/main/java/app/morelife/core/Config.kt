@@ -76,6 +76,23 @@ object Config {
         get() = vehicle().fps
         set(value) = edit { it.copy(fps = value.coerceIn(15, 60)) }
 
+    /** 上次仪表下发过的画布宽（cmd16），0 表示还没学到。 */
+    val canvasWidth: Int get() = vehicle().canvasW
+
+    /** 上次仪表下发过的画布高。 */
+    val canvasHeight: Int get() = vehicle().canvasH
+
+    /**
+     * 记住仪表真正要的画布。下次启动时第一个编码请求就按它走，
+     * 省掉一轮“按兜底尺寸编码 → 车机下发 cmd16 → 重新协商”的往返。
+     */
+    fun rememberCanvas(width: Int, height: Int) {
+        if (width !in 160..4096 || height !in 120..4096) return
+        val current = vehicle()
+        if (current.canvasW == width && current.canvasH == height) return
+        edit { it.copy(canvasW = width, canvasH = height) }
+    }
+
     /**
      * 视频通路策略：
      *  auto      —— 源尺寸与车机画布接近时直通，差得多才转码（默认）
@@ -110,6 +127,21 @@ object Config {
     var bindProcessToBike: Boolean
         get() = vehicle().bindToBike
         set(value) = edit { it.copy(bindToBike = value) }
+
+    /**
+     * 是否接管车把按键。
+     *
+     * 车把键走蓝牙 AVRCP，和投屏链路无关：开着就去维护蓝牙链路、
+     * 常驻一个“正在播放”的媒体会话；关掉则完全不碰媒体与会话音量。
+     */
+    var keysEnabled: Boolean
+        get() = vehicle().keysEnabled
+        set(value) = edit { it.copy(keysEnabled = value) }
+
+    /** 导航播报时压低音乐（靠导航音轨申请 MAY_DUCK 焦点实现）。 */
+    var duckMusic: Boolean
+        get() = vehicle().duckMusic
+        set(value) = edit { it.copy(duckMusic = value) }
 
     // ---------------- 全局（不跟车走） ----------------
 

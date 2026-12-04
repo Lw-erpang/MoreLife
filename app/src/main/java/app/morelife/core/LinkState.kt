@@ -24,6 +24,7 @@ object LinkState {
         val wifi: Row = Row("未配置", Stage.OFF),
         val sender: Row = Row("等待 CarLife 端口", Stage.OFF),
         val dash: Row = Row("未启动", Stage.OFF),
+        val keys: Row = Row("未接管", Stage.OFF),
         val stream: Row = Row("—", Stage.OFF),
     )
 
@@ -43,6 +44,8 @@ object LinkState {
     fun setSender(text: String, stage: Stage) = mutate { it.copy(sender = Row(text, stage)) }
 
     fun setDash(text: String, stage: Stage) = mutate { it.copy(dash = Row(text, stage)) }
+
+    fun setKeys(text: String, stage: Stage) = mutate { it.copy(keys = Row(text, stage)) }
 
     fun setStream(text: String, stage: Stage) = mutate { it.copy(stream = Row(text, stage)) }
 

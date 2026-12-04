@@ -19,11 +19,35 @@ data class Vehicle(
     val width: Int = 1024,
     val height: Int = 515,
     val fps: Int = 25,
+    /**
+     * 上次仪表在 cmd16 里下发的画布（宽高分开存，0 表示还没学到）。
+     * 只用来让下次启动的第一个编码请求就按正确尺寸走，不参与“兜底画布”。
+     */
+    val canvasW: Int = 0,
+    val canvasH: Int = 0,
     val videoMode: String = "auto",
     val bottomInset: Int = 0,
     val audioEnabled: Boolean = true,
     val audioForceSpeaker: Boolean = false,
     val bindToBike: Boolean = true,
+    /**
+     * 车把按键：靠蓝牙 AVRCP 收键，再转成 CarLife 硬键。
+     *
+     * 从 1.1.13 起默认关。实测冲突不可调和：要收到键就必须抢媒体焦点、把媒体音量
+     * 钉在中位，结果是骑行中听歌/听导航播报会被掐断、车把也调不了音量；而车机固件
+     * 只发 press+release（间隔 1ms），长按拿不到——上/下长按连续移动、SET 长按返回
+     * 在这台仪表上都触发不了，只剩短按可用。
+     * 骑行以导航画面和音频为主，所以这条链路默认不启用；想试可在设置里手动打开。
+     */
+    val keysEnabled: Boolean = false,
+    /**
+     * 导航播报时压低音乐。
+     *
+     * 车机把导航 TTS 单独走 :9241，我们用它申请
+     * AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK，系统就会把音乐自动 duck 下去，
+     * 播完自己恢复。不依赖发送端有没有做 duck。
+     */
+    val duckMusic: Boolean = true,
     val model: String = "",
     val mac: String = "",
     val createdAt: Long = 0L,
@@ -50,11 +74,15 @@ data class Vehicle(
         put("w", width)
         put("h", height)
         put("fps", fps)
+        put("cw", canvasW)
+        put("ch", canvasH)
         put("mode", videoMode)
         put("inset", bottomInset)
         put("audio", audioEnabled)
         put("speaker", audioForceSpeaker)
         put("bind", bindToBike)
+        put("keys", keysEnabled)
+        put("duck", duckMusic)
         put("model", model)
         put("mac", mac)
         put("created", createdAt)
@@ -70,11 +98,15 @@ data class Vehicle(
             width = json.optInt("w", 1024).coerceIn(160, 4096),
             height = json.optInt("h", 515).coerceIn(120, 4096),
             fps = json.optInt("fps", 25).coerceIn(15, 60),
+            canvasW = json.optInt("cw", 0).coerceIn(0, 4096),
+            canvasH = json.optInt("ch", 0).coerceIn(0, 4096),
             videoMode = json.optString("mode").takeIf { it in setOf("auto", "direct", "transcode") } ?: "auto",
             bottomInset = json.optInt("inset", 0).coerceIn(0, 240),
             audioEnabled = json.optBoolean("audio", true),
             audioForceSpeaker = json.optBoolean("speaker", false),
             bindToBike = json.optBoolean("bind", true),
+            keysEnabled = json.optBoolean("keys", false),
+            duckMusic = json.optBoolean("duck", true),
             model = json.optString("model"),
             mac = json.optString("mac"),
             createdAt = json.optLong("created", 0L),
@@ -92,6 +124,9 @@ object Garage {
     private const val KEY_LIST = "vehicles_v1"
     private const val KEY_ACTIVE = "active_vehicle_v1"
     private const val KEY_DIAG = "diag_"
+
+    /** 1.1.13 把车把按键统一关掉的一次性标记。 */
+    private const val KEY_KEYS_OFF_DONE = "keys_off_v1113"
 
     private const val DIAG_MAX_CHARS = 24_000
 
@@ -115,15 +150,32 @@ object Garage {
                 "[CAR] 载入车辆 ${vehicles.size} 辆 · 列表键=${sp.contains(KEY_LIST)}" +
                     " · 旧热点=${sp.getString("bike_ssid", "").orEmpty().ifBlank { "（空）" }}",
             )
-            cache = vehicles
+            // 1.1.13：车把按键默认关闭。旧配置里可能还留着 true，
+            // 这里一次性改掉，免得升级后用户莫名其妙还是被抢焦点、音量被钉住。
+            val effective = applyKeysOffOnce(vehicles)
+            cache = effective
             activeId = sp.getString(KEY_ACTIVE, "").orEmpty()
-                .takeIf { id -> vehicles.any { it.id == id } }
-                ?: vehicles.first().id
+                .takeIf { id -> effective.any { it.id == id } }
+                ?: effective.first().id
             // 首次迁移的结果必须落盘：只放内存的话下次启动又读到空列表，
             // 会把刚搬过来的那辆车换成一辆空车。
-            commit(vehicles)
+            commit(effective)
             sp.edit().putString(KEY_ACTIVE, activeId).apply()
         }
+    }
+
+    /**
+     * 1.1.13 起车把按键默认关（冲突不可调和，见 [Vehicle.keysEnabled]）。
+     *
+     * 只做一次：把已存配置里的 true 改掉；之后用户在设置里重新打开就不再生效，
+     * 否则每次启动都会把它关回去，等于开关白给。
+     */
+    private fun applyKeysOffOnce(vehicles: List<Vehicle>): List<Vehicle> {
+        if (sp.getBoolean(KEY_KEYS_OFF_DONE, false)) return vehicles
+        sp.edit().putBoolean(KEY_KEYS_OFF_DONE, true).apply()
+        if (vehicles.none { it.keysEnabled }) return vehicles
+        MLog.i("[CAR] 车把按键改为默认关闭（${vehicles.count { it.keysEnabled }} 辆车受影响）")
+        return vehicles.map { it.copy(keysEnabled = false) }
     }
 
     fun all(): List<Vehicle> = cache
@@ -151,6 +203,8 @@ object Garage {
             width = vehicle.width.coerceIn(160, 4096),
             height = vehicle.height.coerceIn(120, 4096),
             fps = vehicle.fps.coerceIn(15, 60),
+            canvasW = vehicle.canvasW.coerceIn(0, 4096),
+            canvasH = vehicle.canvasH.coerceIn(0, 4096),
             bottomInset = vehicle.bottomInset.coerceIn(0, 240),
             videoMode = vehicle.videoMode.takeIf { it in setOf("auto", "direct", "transcode") } ?: "auto",
             createdAt = vehicle.createdAt.takeIf { it > 0 } ?: System.currentTimeMillis(),
