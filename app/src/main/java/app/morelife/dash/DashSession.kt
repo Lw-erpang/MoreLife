@@ -118,6 +118,9 @@ class DashSession(
     @Volatile
     private var lastBikeAt = 0L
 
+    /** “等待车辆 Wi-Fi”这条限流日志的上一次时刻：以前这里一声不响，断了也看不出来。 */
+    private var lastWifiWaitLogAt = 0L
+
     @Volatile
     private var lastActivityAt = 0L
 
@@ -227,6 +230,8 @@ class DashSession(
                     live.incrementAndGet()
                     lastBikeAt = SystemClock.elapsedRealtime()
                     lastActivityAt = lastBikeAt
+                    // 仪表真的连进来了：如果是“读不到热点名”时猜着复用的网络，就此确认。
+                    wifi.confirm()
                     log("[PXC] 仪表已连接 :$port")
                     LinkState.setDash("仪表已连接 :$port", Stage.OK)
                     worker("morelife-conn-$port") {
@@ -582,12 +587,20 @@ class DashSession(
             if (!running.get()) return
             val now = SystemClock.elapsedRealtime()
             val manager = context.getSystemService(ConnectivityManager::class.java)
+            // 先校验复用来的网络对象还有没有效：1.1.20 在断联后一直拿不到 capabilities，
+            // 就永久卡在“等待车辆 Wi-Fi”，既不重连也不报错。这里失效就清掉并安排重连。
+            wifi.validate()
             val active = wifi.network ?: manager.activeNetwork
             val capabilities = active?.let(manager::getNetworkCapabilities)
             if (capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) != true) {
+                if (now - lastWifiWaitLogAt > 15_000) {
+                    lastWifiWaitLogAt = now
+                    log("[PXC] 等待车辆 Wi-Fi（当前没有可用的 Wi-Fi 连接）")
+                }
                 LinkState.setDash("等待车辆 Wi-Fi", Stage.WAIT)
                 continue
             }
+            lastWifiWaitLogAt = 0
             val properties = active?.let(manager::getLinkProperties)
             val currentIp = properties?.linkAddresses
                 ?.map(LinkAddress::getAddress)

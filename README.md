@@ -6,7 +6,7 @@
 
 **车机画面不拉伸、不压缩。** MoreLife 画面实现：先要仪表报出真实画布（实测 1024×515，编码输出 1024×514），**让发送端直接按这个画布编码**，再把已经是面板比例的码流直通给仪表，全程不做「源比例硬缩放到面板」这一步。所以导航、路口放大图、视频在仪表上都是正常几何。万一发送端不按画布编（例如转屏后自己换了尺寸），会自动切到转码通道按等比 FIT 合成。
 
-![Android 11+](https://img.shields.io/badge/Android-11%2B-3DDC84?logo=android\&logoColor=white) ![Kotlin](https://img.shields.io/badge/Kotlin-2.x-7F52FF?logo=kotlin\&logoColor=white) ![无需 root](https://img.shields.io/badge/root-不需要-3acd80) ![arm64-v8a](https://img.shields.io/badge/ABI-arm64--v8a-555) ![MIT](https://img.shields.io/badge/license-MIT-2ea44f) [![Release](https://img.shields.io/badge/release-v1.1.20-2ea44f)](../../releases)
+![Android 11+](https://img.shields.io/badge/Android-11%2B-3DDC84?logo=android\&logoColor=white) ![Kotlin](https://img.shields.io/badge/Kotlin-2.x-7F52FF?logo=kotlin\&logoColor=white) ![无需 root](https://img.shields.io/badge/root-不需要-3acd80) ![arm64-v8a](https://img.shields.io/badge/ABI-arm64--v8a-555) ![MIT](https://img.shields.io/badge/license-MIT-2ea44f) [![Release](https://img.shields.io/badge/release-v1.1.21-2ea44f)](../../releases)
 
 
 |                        主界面                        |                           设置                          |                         关于                         |
@@ -76,7 +76,7 @@ MoreLife 做的事很简单：**让手机同时扮演两个角色**。
 
 ## 安装与使用
 
-**1. 装包**　下载 [`MoreLife-v1.1.20-release.apk`](../../releases/download/v1.1.20/MoreLife-v1.1.20-release.apk)（17 MB），或到 [Releases](../../releases) 页看历史版本。release 签名固定，后续版本可直接覆盖安装。
+**1. 装包**　下载 [`MoreLife-v1.1.21-release.apk`](../../releases/download/v1.1.21/MoreLife-v1.1.21-release.apk)（17 MB），或到 [Releases](../../releases) 页看历史版本。release 签名固定，后续版本可直接覆盖安装。
 
 **2. 授权**　首次打开会申请相机（扫二维码）、附近设备 / 位置（读当前 Wi-Fi 名、连指定热点）、通知（前台服务状态）。
 
